@@ -78,7 +78,8 @@ fi
 mkdir -p "$state" "$root/run"
 # An oops in a session on the new display must reboot, not leave a hung userspace.
 for kv in kernel/panic_on_oops=1 kernel/panic=10 kernel/softlockup_panic=1; do
-  if printf '%s\n' "${kv#*=}" > "$root/proc/sys/${kv%=*}" 2>/dev/null; then
+  # braces: a bare 2>/dev/null comes after the failed open and lets bash's error through
+  if { printf '%s\n' "${kv#*=}" > "$root/proc/sys/${kv%=*}"; } 2>/dev/null; then
     log "set ${kv%=*}=${kv#*=}"
   else
     log "could not set ${kv%=*}"

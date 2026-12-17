@@ -42,6 +42,7 @@ a=$(frames); sleep 2; b=$(frames)
 
 rm -f "$marker"; sync -f "$state" 2>/dev/null || sync
 for kv in kernel/panic_on_oops kernel/softlockup_panic; do
-  printf '0\n' > "$root/proc/sys/$kv" 2>/dev/null || log "could not reset $kv"
+  [[ -e $root/proc/sys/$kv ]] || continue
+  { printf '0\n' > "$root/proc/sys/$kv"; } 2>/dev/null || log "could not reset $kv"
 done
 log "confirmed: stage 2 session is healthy (frames $a -> $b)"
