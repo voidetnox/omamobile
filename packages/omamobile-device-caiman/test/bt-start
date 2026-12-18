@@ -65,6 +65,11 @@ reset; printf 'disabled\0' > "$node/status"
 out=$("$script")
 [[ -z $(loads) && $out == *"nothing to do"* ]] || fail "a disabled node loaded: $(loads)"
 printf 'okay\0' > "$node/status"
+# No status property: enabled, as the overlay leaves it
+reset; rm -f "$node/status"
+out=$("$script")
+grep -qx hci_uart "$TEST_LOG" || fail "a node without status was taken as disabled: $out"
+printf 'okay\0' > "$node/status"
 
 # A failed hci_uart: skipped, marker cleared, bluetoothd not started
 reset

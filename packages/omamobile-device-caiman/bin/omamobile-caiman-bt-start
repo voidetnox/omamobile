@@ -45,7 +45,13 @@ if [[ -e $marker ]]; then
   log "after checking the previous boot's log, retry with: omamobile-caiman-bt-start --retry"
   exit 0
 fi
-if ! tr -d '\0' < "$node/status" 2>/dev/null | grep -qx okay || [[ ! -e $fw ]]; then
+# A node without "status" is enabled (the overlay's bluetooth node has none)
+enabled() {
+  [[ -d $1 ]] || return 1
+  [[ -e $1/status ]] || return 0
+  case $(tr -d '\0' < "$1/status") in okay|ok) return 0 ;; *) return 1 ;; esac
+}
+if ! enabled "$node" || [[ ! -e $fw ]]; then
   log "no enabled Bluetooth node or BCM4390 patch file in this boot; nothing to do"
   exit 0
 fi
