@@ -713,6 +713,10 @@ class Service:
                 self.net.update(operator='', plmn='')
         except (ModemError, TimeoutError, ValueError) as error:
             print('Status poll failed:', type(error).__name__, flush=True)
+        # The S5400 answers GET_RADIO_POWER with 1 (STOP_NETWORK) at AT+CFUN=1
+        # while registered: a registered modem's radio is on.
+        if self.radio != 'on' and self.net['reg'] in ('home', 'roaming'):
+            self.radio = 'on'
         self.publish()
 
     def pump(self):
