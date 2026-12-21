@@ -33,7 +33,7 @@ pass() {
     return 0
   fi
   noread=0
-  if (( t >= hot )) && [[ ! -e $state ]]; then
+  if (( t >= hot )) && [[ $(current) != inhibit-charge ]]; then
     echo inhibit-charge > "$chg/charge_behaviour" || { echo "omamobile-caiman-charge-guard: the charger refused inhibit-charge"; return 0; }
     : > "$state"
     echo "omamobile-caiman-charge-guard: battery $((t / 10)).$((t % 10)) C: inhibit-charge"
