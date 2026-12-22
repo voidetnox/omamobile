@@ -308,3 +308,12 @@ tegu's C2 never woke from s2idle.
   cpu, 4 SLEEP, 6 SLEEP with PCIe on) and `WAKEUP_INT_EN` 0x3944/0x3964
   (0x1f0bf/0x1f0), written through SMC 0x82000504 (Google `exynos-pm.c`,
   `flexpmu_cal_system_zuma.h`; values from the stock DTB).
+- The SICD hint resets the phone. `caiman-sysidle-hint mode=3` (CPU_INFORM 3
+  on cpu0-7, WAKEUP_INT_EN 0x0ff00000, the GIC wakes of clusters 0-1) with C2
+  kept for the sleep: two of two sleeps ended in a reset about 50 s after
+  `PM: suspend entry`, pstore empty, with the hint written at
+  PM_SUSPEND_PREPARE and again in suspend_noirq. C2 in the sleep without the
+  hint woke fine (1 of 1) and left the FlexPMU counters at 0. Before any hint
+  the PMU holds WAKEUP_INT_EN 0/0 and CPU_INFORM 0 on every core; 0x3a88 is
+  not readable through the SMC. Stock keeps SICD disabled from boot
+  (`disable-on-boot`) and sleeps through syscore suspend (SLEEP, mode 8/13).
