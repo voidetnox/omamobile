@@ -298,3 +298,13 @@ tegu's C2 never woke from s2idle.
 
   The 350 mA left in s2idle is the SoC staying powered: no system power-down
   (SICD over ACPM) and no PMU wakeup mask.
+- MIF at 421 MHz for the sleep (`caiman-mif-cap`, branch `omamobile-caiman-mif`,
+  loaded by a system-sleep hook at pre, unloaded at post): 298 mA asleep
+  against 353, the 55 mA tegu measured.
+- FlexPMU never powers the SoC down in s2idle. Its counters in ACPM SRAM
+  (`FLEXPMU_DBG`, read by `caiman-flexpmu-dbg`, branch `omamobile-caiman-flexpmu`)
+  stay 0 for SLEEP and SICD, AP and MIF, after 32 sleeps. Stock asks for it
+  with a hint and wake masks, no ACPM command: `CPU_INFORM` (PMU 0x860 + 4 x
+  cpu, 4 SLEEP, 6 SLEEP with PCIe on) and `WAKEUP_INT_EN` 0x3944/0x3964
+  (0x1f0bf/0x1f0), written through SMC 0x82000504 (Google `exynos-pm.c`,
+  `flexpmu_cal_system_zuma.h`; values from the stock DTB).
