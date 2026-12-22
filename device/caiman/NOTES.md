@@ -317,3 +317,16 @@ tegu's C2 never woke from s2idle.
   the PMU holds WAKEUP_INT_EN 0/0 and CPU_INFORM 0 on every core; 0x3a88 is
   not readable through the SMC. Stock keeps SICD disabled from boot
   (`disable-on-boot`) and sleeps through syscore suspend (SLEEP, mode 8/13).
+- `mem_sleep=deep` (PSCI SYSTEM_SUSPEND) does not wake yet. Secondary CPU
+  hotplug works without a PMU hint (10 of 10 rounds of cpu1-7 off and on),
+  and `pm_test=core` returns, with and without the hint written from
+  syscore. The real SYSTEM_SUSPEND hung three of three times, no reset, the
+  RTC alarm and the Power key ignored, until a long Power+VolUp:
+  `caiman-sysidle-hint deep=1 ncpu=1`, WAKEUP_INT_EN 0x1ff1f0bf/0x401f0,
+  - CPU_INFORM(cpu0) 4;
+  - 4 plus stock's enter_sleep (GRP2 bit 0, GRP1 clear, CLUSTER0_CPU0_INT_EN
+    bit 3) and exit_sleep without DRCG and PwrMgmtMode2 (TOP_OUT bits 7, 9,
+    11-14);
+  - 6 (SLEEP_HSI1ON) with the same.
+  No trace: pstore keeps nothing across any reboot (a pmsg write is gone
+  after `systemctl reboot`), and the FlexPMU counters start at 0 each boot.
