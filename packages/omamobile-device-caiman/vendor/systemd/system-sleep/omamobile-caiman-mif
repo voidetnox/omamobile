@@ -1,0 +1,22 @@
+#!/bin/bash
+# SPDX-License-Identifier: MIT
+# systemd-sleep hook for the Pixel 9 Pro's memory rate: ACPM keeps MIF at 2028 MHz, and s2idle draws
+# 298 mA at 421 MHz against 353 (device/caiman/NOTES.md); caiman-mif-cap holds the rate while loaded.
+# Opt-out: /etc/omamobile/caiman-mif-keep-across-sleep. A kernel without the module: nothing happens.
+root=${OMAMOBILE_CAIMAN_ROOT:-}
+MARK=$root/run/omamobile/mif-capped-for-sleep
+KEEP=$root/etc/omamobile/caiman-mif-keep-across-sleep
+mkdir -p "${MARK%/*}"
+case "$1" in
+  pre)
+    rm -f "$MARK"
+    [[ -e $KEEP ]] && exit 0
+    modprobe -q caiman-mif-cap rate_khz=421000 2>/dev/null && : > "$MARK"
+    ;;
+  post)
+    [[ -e $MARK ]] || exit 0
+    rm -f "$MARK"
+    modprobe -r caiman-mif-cap || logger -t omamobile-caiman-mif "caiman-mif-cap would not unload: MIF stays at 421 MHz"
+    ;;
+esac
+exit 0
