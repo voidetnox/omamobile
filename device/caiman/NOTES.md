@@ -275,3 +275,26 @@ tegu's C2 never woke from s2idle.
 - Battery: `power_now` gives UPower its energy rate (2.0-2.3 W idle);
   `charge_control_end_threshold` stops charging at the threshold and 100
   resumes it (branch `omamobile-caiman-battery2`).
+
+## 2026-12-22: s2idle, Wi-Fi ASPM, idle drain
+
+- s2idle works with an RTC alarm as the wake source. It needs four pieces:
+  - the main PMIC interrupt in the DT (`pmic-1`, SPI 74, branch `omamobile-caiman-sleep`);
+  - C2 off for the sleep (the `cpuidle` hook in device-caiman 0.0.5);
+  - brcmfmac unloaded across the sleep (0.0.6): it stays loaded and its
+    firmware queries time out after the resume, as on tegu;
+  - no VT switch at suspend on zumapro gs-decon (`vt_switch_fbdev_only`, now
+    gs101 only, set for zumapro too). Without it the kernel switches to VT 63
+    and hangs on some cycles.
+- 30 of 30 cycles of 60 s without the modem: wake by `s2mpg14-pmic`,
+  `suspend_stats` 30 ok and 0 failures, Wi-Fi back each time, `fgconsole` 1.
+- Wi-Fi PCIe ASPM L1 cuts 22-37 mA.
+- Drain, screen off, charger off (mA):
+
+  | State | No modem | Modem on |
+  |---|---|---|
+  | Awake | 421 | 478 |
+  | s2idle | 353 | 512 (modem wakes every 2-4 s) |
+
+  The 350 mA left in s2idle is the SoC staying powered: no system power-down
+  (SICD over ACPM) and no PMU wakeup mask.
