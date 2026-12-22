@@ -330,3 +330,11 @@ tegu's C2 never woke from s2idle.
   - 6 (SLEEP_HSI1ON) with the same.
   No trace: pstore keeps nothing across any reboot (a pmsg write is gone
   after `systemctl reboot`), and the FlexPMU counters start at 0 each boot.
+
+## 2026-12-22: modem at boot
+
+- [V] `omamobile-modem-boot.target` enabled on the phone (kernel
+  `caiman-2026.12.22`, with keep_link). After a reboot, at 2 min uptime:
+  eSIM ready, home LTE, the internet bearer on `rmnet0`, a ping through it
+  answers. IMS still fails ("data call did not become active", sitd serves
+  data only), so no calls or SMS.
