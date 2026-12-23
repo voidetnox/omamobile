@@ -14,6 +14,8 @@
 #   theme_name    the current theme's directory name
 #   nightlight    on while hyprsunset runs warmer than identity
 #   stayawake     on while Omarchy's stay-awake indicator exists
+#   autobrightness  on while omamobile-autobrightness.service is active; none
+#                 without the binary or a light sensor on the sensor proxy
 #   record        on while omamobile-screenrecord (wf-recorder) records
 #   data          on while omamobile-sit-data.service is active; none
 #                 without omamobile-sitd running
@@ -82,6 +84,18 @@ if [ -e "$HOME/.local/state/omarchy/indicators/stay-awake" ]; then
   echo "stayawake=on"
 else
   echo "stayawake=off"
+fi
+
+# autobrightness
+if have omamobile-autobrightness && have busctl &&
+   t busctl get-property net.hadess.SensorProxy /net/hadess/SensorProxy net.hadess.SensorProxy HasAmbientLight | grep -q true; then
+  if t systemctl --user is-active --quiet omamobile-autobrightness.service; then
+    echo "autobrightness=on"
+  else
+    echo "autobrightness=off"
+  fi
+else
+  echo "autobrightness=none"
 fi
 
 # record

@@ -266,7 +266,7 @@ Item {
     "wifi": wifi, "bluetooth": bluetooth, "mobile-data": mobileData, "airplane": airplane,
     "hotspot": hotspot, "dnd": dnd, "torch": torch, "rotation-lock": rotationLock,
     "location": location, "nfc": nfc, "battery-saver": batterySaver, "dark-theme": darkTheme,
-    "night-light": nightLight, "stay-awake": stayAwake, "mic": mic, "screenshot": screenshot,
+    "night-light": nightLight, "stay-awake": stayAwake, "auto-brightness": autoBrightness, "mic": mic, "screenshot": screenshot,
     "screen-record": screenRecord, "fingerprint": fingerprint, "keyboard": keyboard,
     "clipboard": clipboard, "dictation": dictation
   })
@@ -527,6 +527,17 @@ Item {
     readonly property string icon: "󰅶"
     readonly property string status: enabled ? "Screen stays on" : "Off"
     function toggle() { if (available) root.runTileAction("stay-awake", !enabled) }
+  }
+
+  // Auto brightness over omamobile-autobrightness (omamobile-sensors): a user
+  // unit, enabled and disabled so the choice survives a reboot.
+  QtObject {
+    id: autoBrightness
+    readonly property bool available: root.probedHas("autobrightness")
+    readonly property bool enabled: available && root.probedOn("auto-brightness", "autobrightness")
+    readonly property string icon: "󰃠"
+    readonly property string status: !available ? "No light sensor" : enabled ? "On" : "Off"
+    function toggle() { if (available) root.runTileAction("auto-brightness", !enabled) }
   }
 
   // The default microphone's mute, through PipeWire.

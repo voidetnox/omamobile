@@ -173,7 +173,8 @@ pass "tile-state.sh shows why the modem didn't start when there is no modem"
 # daemon's own state file otherwise.
 stub voxtype 'echo "voxtype $*" >>'"$log"
 stub omamobile-voice 'echo "omamobile-voice $*" >>'"$log"
-stub systemctl '[ -e '"$tmp"'/state/voxtype-up ] || exit 3; echo "systemctl $*" >>'"$log"
+stub systemctl 'case "$*" in *omamobile-autobrightness*) echo "systemctl $*" >>'"$log"'; [ "$2" = is-active ] && [ ! -e '"$tmp"'/state/ab-up ] && exit 3; exit 0 ;; esac
+  [ -e '"$tmp"'/state/voxtype-up ] || exit 3; echo "systemctl $*" >>'"$log"
 mkdir -p "$tmp/run/voxtype"; echo recording >"$tmp/run/voxtype/state"
 grep -cx "dictation=down" <<<"$(run "$dir/tile-state.sh")" >/dev/null || fail "dictation is down while voxtype.service isn't active"
 touch "$tmp/state/voxtype-up"
@@ -191,3 +192,21 @@ for line in "omamobile-voice start" "omamobile-voice done"; do
   grep -cxF "$line" "$log" >/dev/null || fail "tile-action.sh runs: $line"
 done
 pass "dictation follows voxtype's service and state, opens and finishes the voice bar by direction"
+
+# Auto brightness: none without the binary or a light sensor, else the user unit's state.
+ab_state() { run "$dir/tile-state.sh" | grep -x 'autobrightness=.*'; }
+[[ $(ab_state) == autobrightness=none ]] || fail "auto brightness is none without omamobile-autobrightness"
+stub omamobile-autobrightness 'exit 0'
+stub busctl 'echo "b false"'
+[[ $(ab_state) == autobrightness=none ]] || fail "auto brightness is none without a light sensor"
+stub busctl 'echo "b true"'
+[[ $(ab_state) == autobrightness=off ]] || fail "auto brightness is off while the unit is inactive"
+touch "$tmp/state/ab-up"
+[[ $(ab_state) == autobrightness=on ]] || fail "auto brightness is on while the unit is active"
+run "$dir/tile-action.sh" auto-brightness on
+run "$dir/tile-action.sh" auto-brightness off
+for line in "systemctl --user enable --now omamobile-autobrightness.service" \
+            "systemctl --user disable --now omamobile-autobrightness.service"; do
+  grep -cxF "$line" "$log" >/dev/null || fail "tile-action.sh runs: $line"
+done
+pass "auto brightness follows the sensor and the user unit, enables and disables it by direction"

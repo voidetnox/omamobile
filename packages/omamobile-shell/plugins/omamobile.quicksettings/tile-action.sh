@@ -76,6 +76,14 @@ case $tile in
   stay-awake)
     if [ "$want" = on ]; then exec omarchy-toggle-idle stay-awake; else exec omarchy-toggle-idle allow-idle; fi
     ;;
+  auto-brightness)
+    # An enabled unit, so the choice persists across reboots.
+    if [ "$want" = on ]; then
+      exec systemctl --user enable --now omamobile-autobrightness.service
+    else
+      exec systemctl --user disable --now omamobile-autobrightness.service
+    fi
+    ;;
   screen-record)
     # omamobile-screenrecord: Omarchy's gpu-screen-recorder can't drive the
     # phone's Mali (Mesa) GPU; this records with wf-recorder instead.

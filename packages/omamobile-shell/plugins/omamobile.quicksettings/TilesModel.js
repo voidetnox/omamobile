@@ -27,6 +27,7 @@ var CATALOG = [
   { id: "dark-theme", label: "Dark theme" },
   { id: "night-light", label: "Night light" },
   { id: "stay-awake", label: "Stay awake" },
+  { id: "auto-brightness", label: "Auto brightness" },
   { id: "mic", label: "Microphone" },
   { id: "screenshot", label: "Screenshot" },
   { id: "screen-record", label: "Screen record" },

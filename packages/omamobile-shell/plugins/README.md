@@ -151,8 +151,8 @@ to the file by hand show on the next refresh.
 Default order: Wi-Fi, Bluetooth, Do not disturb, Torch (the collapsed row),
 Mobile data, Rotation lock, Airplane mode, Location, Battery saver, Dark
 theme, Night light, NFC, Fingerprint, Keyboard, Clipboard, Dictation.
-Hotspot, Stay awake, Microphone, Screenshot and Screen record start under
-"Add tiles". A user who saved a layout before Clipboard and Dictation
+Hotspot, Stay awake, Auto brightness, Microphone, Screenshot and Screen record
+start under "Add tiles". A user who saved a layout before Clipboard and Dictation
 existed finds them under "Add tiles" too.
 
 | Tile | Backend |
@@ -166,6 +166,7 @@ existed finds them under "Add tiles" too.
 | Dark theme | Swaps between the user's last dark and last light Omarchy theme (`omarchy-theme-set`; defaults Tokyo Night and Catppuccin Latte, choices kept in `~/.local/state/omamobile/theme-{dark,light}`). Long-press opens Omarchy's theme picker |
 | Night light | `omarchy-toggle-nightlight` (hyprsunset); "No hyprsunset" without it |
 | Stay awake | `omarchy-toggle-idle stay-awake/allow-idle`, Omarchy's idle indicator. It also keeps the phone out of sleep: `omamobile-sleepd` refuses while it is on, even with the screen off (a download, a long task) |
+| Auto brightness | Enables or disables the `omamobile-autobrightness` user unit (omamobile-sensors), so the choice survives a reboot; "No light sensor" without the binary or the sensor proxy's `HasAmbientLight`. Not in the default layout: the sheet's two default pages are full, and not every phone has a light sensor |
 | Microphone | Mute of PipeWire's default source; "No microphone" without one |
 | Screenshot | Puts the sheet away, then `omarchy-capture-screenshot fullscreen` (file, clipboard and a notification) |
 | Screen record | `omarchy-capture-screenrecording --fullscreen`, a second tap `--stop-recording`; "No recorder" without gpu-screen-recorder |
