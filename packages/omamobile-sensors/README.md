@@ -4,12 +4,13 @@
 The Pixel 7 Pro's sensors (accelerometer, gyroscope, light, proximity, compass) belong
 to the AoC, the audio and sensor DSP, and reach Linux through its sensor
 framework (USF) on `/dev/acd-com.google.usf`. This package turns them into
-iio-sensor-proxy's D-Bus API, and rotates Hyprland with the phone.
+iio-sensor-proxy's D-Bus API, rotates Hyprland with the phone, and sets the backlight from the light sensor.
 
 | File | What |
 |---|---|
 | `omamobile-sensor-proxy` (system service, enabled at boot after `omamobile-aoc.service`) | `net.hadess.SensorProxy` on the system bus: `HasAccelerometer`, `AccelerometerOrientation`, `AccelerometerTilt`, light (lux), proximity, compass; a sensor samples only while a client holds a claim. Loads the AoC's sensor registry once per AoC boot from `/usr/share/omamobile/sensors/registry` (Google's files from the phone's vendor partition, never shipped) and the factory calibration from `persist` (read-only, with debugfs) |
 | `omamobile-autorotate` (user service, turned on from the rotation lock tile) | claims the accelerometer and sets the monitor's and the touchscreen's transform through `hyprctl` (normal 0, left-up 1, bottom-up 2, right-up 3); `~/.local/state/omamobile/rotation-lock` locks it; while the screen is locked it holds portrait (the PIN pad), remembers the orientation and applies it on unlock |
+| `omamobile-autobrightness` (user service, turned on from the auto-brightness tile) | claims the light sensor (lux) for its whole life and sets the first `/sys/class/backlight` device (or `OMAMOBILE_BACKLIGHT`, or `--device`) through `brightnessctl`: a log-like curve (3 % dark, about 40 % at 500 lux, 100 % at 30000 lux), a hysteresis band so the target moves only on a real change, and steps of a quarter of the distance every 100 ms. Nothing is set while the panel is off. A manual slider move is kept as an offset on later targets until the service restarts |
 | `OMAMOBILE_PANEL_HZ` (proxy environment) | the refresh rate the proxy tells the AoC with the display state, which the light and proximity sensor under the panel times its conversions to: unset is 60 Hz (the 7 Pro), a number sets it, `drm` reads the mode of the CRTC driving the DSI panel from DRM's debugfs state. The 8 Pro's device package sets `drm`: its panel switches between 60 and 120 Hz, and told 60 while at 120 the sensor reads no light and no proximity. With `drm` the proxy reads that debugfs `state` file once a second while light or proximity is claimed and the screen is on, and DRM takes its locks for the dump: it's cheap, but it's a debugging interface, so if the screen stutters while light or proximity is claimed, look here first |
 | `omamobile-gyro` | test client of the gyroscope stream: samples, `--stats` (rate, jitter, latency, drops), `--integrate` (angle turned per axis) |
 | `omamobile-usf` | the USF client, for bring-up: sensor list, registry load, sampling |

@@ -158,6 +158,54 @@ if command -v dbus-run-session >/dev/null; then
   pass "the lock screen stays portrait"
 fi
 
+# lux to backlight percent, hysteresis and the smoothed steps of auto-brightness
+PYTHONPATH=lib python3 - <<'PY' || fail "auto-brightness curve"
+import autobrightness as a
+p = [a.percent_for_lux(x) for x in (0, 1, 5, 50, 200, 490, 1000, 5000, 10000, 30000, 1e6)]
+assert p == sorted(p) and p[0] == a.MIN_PCT and p[-1] == a.MAX_PCT, p      # monotonic, bounded
+assert a.percent_for_lux(-5) == a.MIN_PCT and a.percent_for_lux(None) == a.MIN_PCT
+assert 25 <= a.percent_for_lux(490) <= 50                                   # indoors: mid-range
+# hysteresis: small moves keep the target, big ones take the new one
+assert a.retarget(None, 40) == 40
+assert a.retarget(40, 42) == 40 and a.retarget(40, 38) == 40
+assert a.retarget(40, 45) == 45 and a.retarget(40, 30) == 30
+assert a.retarget(100, 92) == 100 and a.retarget(100, 85) == 85             # relative band grows
+# steps: always towards the target, land on it, never overshoot
+for start, goal in ((10, 60), (60, 10), (50, 52), (50, 49), (7, 7)):
+    cur, n = start, 0
+    while cur != goal:
+        nxt = a.step(cur, goal)
+        assert abs(goal - nxt) < abs(goal - cur) and min(start, goal) <= nxt <= max(start, goal)
+        cur, n = nxt, n + 1
+        assert n < 40
+assert a.step(10, 60) == 22 and a.step(59, 60) == 60
+PY
+pass "auto-brightness curve, hysteresis and steps"
+
+# auto-brightness over D-Bus on a fake backlight: ramps down to the lux target, stays put when the panel is off
+if command -v dbus-run-session >/dev/null; then
+  mkdir -p "$tmp/abin"
+  cat > "$tmp/abin/brightnessctl" <<'SH'
+#!/bin/sh
+f=$AB_STATE
+case "$*" in
+  *info*) echo "fake,backlight,$(( $(cat "$f") * 10 )),$(cat "$f")%,1000" ;;
+  *set*) for a; do case $a in *%) echo "${a%\%}" > "$f"; echo "$a" >> "$f.log" ;; esac; done ;;
+esac
+SH
+  chmod +x "$tmp/abin/brightnessctl"
+  echo 70 > "$tmp/ab"
+  PATH=$tmp/abin:$PATH AB_STATE=$tmp/ab GIO_USE_VFS=local dbus-run-session -- bash -c '
+    PYTHONPATH=lib python3 lib/sensor_proxy.py --backend test --session 2> /dev/null & p=$!
+    sleep 1
+    timeout 6 python3 lib/autobrightness.py --session --device fake 2> '"$tmp"'/ab-run.log || true
+    kill $p' || true
+  [[ $(cat "$tmp/ab") == 23 ]] || { cat "$tmp/ab-run.log" >&2; fail "auto-brightness ramps to the lux target"; }
+  [[ $(grep -c "lux: target" "$tmp/ab-run.log") -le 2 ]] || fail "auto-brightness logs one target for steady light"
+  prev=70; while read -r v; do v=${v%\%}; (( v < prev )) || { cat "$tmp/ab.log" >&2; fail "auto-brightness steps only down here"; }; prev=$v; done < "$tmp/ab.log"
+  pass "auto-brightness over D-Bus"
+fi
+
 # gyroscope over D-Bus: an fd stream, the fastest claim sets the rate, and
 # closing the socket, dying and ReleaseGyroscope all end a claim
 if command -v dbus-run-session >/dev/null; then
@@ -187,10 +235,10 @@ if command -v dbus-run-session >/dev/null; then
 fi
 
 ./install "$tmp/root"
-for f in usr/bin/omamobile-sensor-proxy usr/bin/omamobile-autorotate usr/bin/omamobile-usf usr/bin/omamobile-gyro \
+for f in usr/bin/omamobile-sensor-proxy usr/bin/omamobile-autorotate usr/bin/omamobile-autobrightness usr/bin/omamobile-usf usr/bin/omamobile-gyro \
          usr/lib/omamobile-sensors/usf.py usr/lib/omamobile-sensors/usf_backend.py usr/lib/omamobile-sensors/gyro.py \
-         usr/lib/omamobile-sensors/sensor_proxy.py usr/lib/omamobile-sensors/autorotate.py \
-         usr/lib/systemd/system/omamobile-sensor-proxy.service usr/lib/systemd/user/omamobile-autorotate.service \
+         usr/lib/omamobile-sensors/sensor_proxy.py usr/lib/omamobile-sensors/autorotate.py usr/lib/omamobile-sensors/autobrightness.py \
+         usr/lib/systemd/system/omamobile-sensor-proxy.service usr/lib/systemd/user/omamobile-autorotate.service usr/lib/systemd/user/omamobile-autobrightness.service \
          usr/share/dbus-1/system.d/net.hadess.SensorProxy.conf; do
   [[ -e $tmp/root/$f ]] || fail "install stages $f"
 done

@@ -1,0 +1,216 @@
+#!/usr/bin/env python3
+# SPDX-License-Identifier: MIT
+"""Set the panel backlight from the ambient light.
+
+A client of net.hadess.SensorProxy (iio-sensor-proxy's API, served by
+omamobile-sensor-proxy): it claims the light sensor for its whole life and,
+on every LightLevel change (unit lux), picks a backlight percentage from a
+log-like curve. A new target is taken only when it differs enough from the
+current one (hysteresis), and the backlight moves to it in small steps, so
+it neither flickers nor jumps. brightnessctl sets it (through logind, so no
+root); nothing is written while the panel is off (brightness 0 or
+bl_power not 0).
+
+Manual changes: if the backlight is not where this service left it when the
+next light reading arrives, the difference is kept as an offset (in percent
+points) added to every later target, so a slider move is a bias, not a
+fight. The offset resets when the service restarts.
+
+The backlight is the first /sys/class/backlight entry, or $OMAMOBILE_BACKLIGHT
+or --device.
+
+  omamobile-autobrightness [--device NAME] [--dry-run]
+"""
+import argparse
+import math
+import os
+import signal
+import subprocess
+import sys
+
+NAME = 'net.hadess.SensorProxy'
+PATH = '/net/hadess/SensorProxy'
+
+MIN_PCT = 3          # never darker than this: a black panel looks off
+MAX_PCT = 100
+LUX_FULL = 30000.0   # direct daylight: full brightness
+GAMMA = 2.0          # keeps indoor light (~500 lux) mid-range, not near 70 %
+HYST_PCT = 3         # smallest target change that is acted on
+HYST_REL = 0.10      # or this fraction of the current target, if larger
+STEP_MS = 100
+STEP_FRAC = 0.25     # each step covers this fraction of the distance, at least 1 point
+YIELD_PCT = 3        # backlight this far from where it was left: the user moved it
+
+
+def percent_for_lux(lux):
+    """Backlight percent for an illuminance: log-like, MIN_PCT..MAX_PCT."""
+    if not lux or lux <= 0:
+        return MIN_PCT
+    x = min(1.0, math.log1p(lux) / math.log1p(LUX_FULL))
+    return round(MIN_PCT + (MAX_PCT - MIN_PCT) * x ** GAMMA)
+
+
+def retarget(current, wanted):
+    """Hysteresis: keep the current target unless wanted differs enough."""
+    if current is None or abs(wanted - current) >= max(HYST_PCT, HYST_REL * current):
+        return wanted
+    return current
+
+
+def step(current, target):
+    """One smoothed step from current towards target (both percent)."""
+    d = target - current
+    if d == 0:
+        return current
+    s = max(1, round(abs(d) * STEP_FRAC))
+    return current + (s if d > 0 else -s) if abs(d) > s else target
+
+
+def clamp(pct):
+    return max(MIN_PCT, min(MAX_PCT, pct))
+
+
+def log(msg):
+    print(f'omamobile-autobrightness: {msg}', file=sys.stderr, flush=True)
+
+
+def find_backlight(name=None):
+    name = name or os.environ.get('OMAMOBILE_BACKLIGHT')
+    if name:
+        return name
+    try:
+        devs = sorted(os.listdir('/sys/class/backlight'))
+    except OSError:
+        return None
+    return devs[0] if devs else None
+
+
+def panel_on(dev):
+    try:
+        with open(f'/sys/class/backlight/{dev}/bl_power') as f:
+            return f.read().strip() == '0'
+    except OSError:
+        return True     # no bl_power attribute: the brightness check decides
+
+
+def brightness(dev):
+    """Current backlight percent, or None when unreadable or the panel is dark."""
+    r = subprocess.run(['brightnessctl', f'--device={dev}', '--machine-readable', 'info'],
+                       capture_output=True, text=True)
+    parts = r.stdout.strip().split(',')
+    # device,class,current,percent%,max
+    if r.returncode != 0 or len(parts) < 5 or not parts[2].isdigit() or int(parts[2]) == 0:
+        return None
+    return int(parts[3].rstrip('%'))
+
+
+def run(args):
+    import gi
+    gi.require_version('Gio', '2.0')
+    gi.require_version('GLibUnix', '2.0')
+    from gi.repository import Gio, GLib, GLibUnix
+
+    dev = find_backlight(args.device)
+    if dev is None:
+        log('no backlight')
+        return 1
+    bus = Gio.bus_get_sync(Gio.BusType.SESSION if args.session else Gio.BusType.SYSTEM, None)
+    st = {'target': None, 'shown': None, 'offset': 0, 'base': None, 'timer': 0, 'claimed': False}
+
+    def call(method):
+        try:
+            bus.call_sync(NAME, PATH, NAME, method, None, None, Gio.DBusCallFlags.NONE, 5000, None)
+            return True
+        except GLib.Error as e:
+            log(f'{method}: {e.message}')
+            return False
+
+    def prop(p):
+        try:
+            v = bus.call_sync(NAME, PATH, 'org.freedesktop.DBus.Properties', 'Get',
+                              GLib.Variant('(ss)', (NAME, p)), GLib.VariantType.new('(v)'),
+                              Gio.DBusCallFlags.NONE, 5000, None)
+            return v.unpack()[0]
+        except GLib.Error:
+            return None
+
+    def write(pct):
+        st['shown'] = pct
+        if args.dry_run:
+            log(f'would set {dev} to {pct}%')
+            return
+        subprocess.run(['brightnessctl', f'--device={dev}', '--quiet', 'set', f'{pct}%'])
+
+    def tick():
+        if not panel_on(dev) or (not args.dry_run and brightness(dev) is None):
+            st['timer'] = 0
+            return False
+        nxt = step(st['shown'], st['target'])
+        write(nxt)
+        if nxt == st['target']:
+            st['timer'] = 0
+            return False
+        return True
+
+    def light(lux):
+        if not panel_on(dev):
+            return
+        if not args.dry_run and st['shown'] is not None:
+            cur = brightness(dev)
+            if cur is None:
+                return
+            if abs(cur - st['shown']) > YIELD_PCT:
+                st['offset'] += cur - st['shown']
+                st['shown'] = cur
+                log(f'manual change, offset {st["offset"]:+d}')
+        st['base'] = retarget(st['base'], percent_for_lux(lux))
+        target = clamp(st['base'] + st['offset'])
+        if target != st['target']:
+            log(f'{lux:g} lux: target {target}%')
+        st['target'] = target
+        if st['shown'] is None:
+            cur = None if args.dry_run else brightness(dev)
+            if cur is None and not args.dry_run:
+                return
+            st['shown'] = cur if cur is not None else st['target']
+        if st['shown'] != target and not st['timer']:
+            st['timer'] = GLib.timeout_add(STEP_MS, tick)
+
+    def changed(conn, sender, path, iface, sig, params):
+        _i, props, _ = params.unpack()
+        if 'LightLevel' in props and st['claimed']:
+            light(props['LightLevel'])
+
+    def appeared(conn, name, owner):
+        if not prop('HasAmbientLight'):
+            log('the sensor proxy has no light sensor')
+            return
+        if prop('LightLevelUnit') != 'lux':
+            log('the light level is not in lux')
+            return
+        st['claimed'] = call('ClaimLight')
+        lux = prop('LightLevel') if st['claimed'] else None
+        if lux:     # 0 is the proxy's value before the first sample, not darkness
+            light(lux)
+
+    bus.signal_subscribe(NAME, 'org.freedesktop.DBus.Properties', 'PropertiesChanged',
+                         PATH, None, Gio.DBusSignalFlags.NONE, changed)
+    Gio.bus_watch_name_on_connection(bus, NAME, Gio.BusNameWatcherFlags.NONE,
+                                     appeared, lambda c, n: st.update(claimed=False))
+    loop = GLib.MainLoop()
+    GLibUnix.signal_add(GLib.PRIORITY_DEFAULT, signal.SIGTERM, loop.quit)
+    GLibUnix.signal_add(GLib.PRIORITY_DEFAULT, signal.SIGINT, loop.quit)
+    loop.run()
+    return 0
+
+
+def main(argv=None):
+    ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
+    ap.add_argument('--device', help='backlight name in /sys/class/backlight (default: the first)')
+    ap.add_argument('--dry-run', action='store_true', help='log the brightness changes instead of making them')
+    ap.add_argument('--session', action='store_true', help='use the session bus (testing)')
+    return run(ap.parse_args(argv))
+
+
+if __name__ == '__main__':
+    sys.exit(main())
