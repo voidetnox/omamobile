@@ -334,7 +334,23 @@ tegu's C2 never woke from s2idle.
 ## 2026-12-22: modem at boot
 
 - [V] `omamobile-modem-boot.target` enabled on the phone (kernel
-  `caiman-2026.12.22`, with keep_link). After a reboot, at 2 min uptime:
+  `caiman-2026.12.22`; keep_link was in fact off, see 2026-12-23). After a reboot, at 2 min uptime:
   eSIM ready, home LTE, the internet bearer on `rmnet0`, a ping through it
   answers. IMS still fails ("data call did not become active", sitd serves
   data only), so no calls or SMS.
+
+## 2026-12-23: N1 again, keep_link was off
+
+- [V] Two hangs overnight with the modem up at boot: 6267 link cycles in
+  2 h, then the watchdog reset; the modem start's hang guard then kept the
+  modem off. No `keep_link:` line in either boot.
+- [V] Cause: `/etc/modprobe.d/x-cpif-keep-link.conf` (`options cpif
+  keep_link=0`), written 2026-12-19 09:38, six minutes after b31829501;
+  every run since had the link cycling. Removed.
+- [V] keep_link=Y from module load: one `PHY stays up` 5 s after ONLINE,
+  then no cp2ap_wakeup and no link cycles, and SIT never answers (`No ready
+  USIM within 120 s (no answer)`). The AP-side wake of a held link doesn't
+  reach the CP; the modem is off until that is fixed.
+- [V] Separate: omamobile-sitd started 2 s before the CP reached ONLINE,
+  its `omamobile-modem-cp state` ExecStartPre failed, and with Restart=no
+  it stayed failed.
