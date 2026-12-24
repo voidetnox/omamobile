@@ -175,6 +175,25 @@ class ServiceTests(unittest.TestCase):
         self.assertTrue(self.service.screen_on)
         self.client.request.assert_called_with(0x0928,b'\xff'*4,timeout=5)
 
+    def test_the_modem_follows_the_connectors_dpms(self):
+        light=self.root/'backlight'/'panel'; light.mkdir(parents=True)
+        (light/'bl_power').write_text('0\n')
+        dsi=self.root/'drm'/'card2-DSI-1'; dsi.mkdir(parents=True)
+        (dsi/'status').write_text('connected\n')
+        dpms=dsi/'dpms'
+        def at(t, value):
+            dpms.write_text(value+'\n')
+            self.client.request.reset_mock()
+            self.service.follow_screen(now=t)
+            return [c.args for c in self.client.request.call_args_list]
+        with patch.object(app_service,'BACKLIGHT',self.root/'backlight'), \
+                patch.object(app_service,'DRM',self.root/'drm'), patch('builtins.print'):
+            self.service.follow=True
+            self.assertEqual(at(0,'On'),[(0x0902,b'\x01\0\0\0'),(0x0928,b'\xff'*4)])
+            # The backlight still reads on: the blanked connector decides.
+            self.assertEqual(at(2,'Off'),[(0x0902,bytes(4)),(0x0928,bytes(4))])
+            self.assertEqual(at(4,'On'),[(0x0902,b'\x01\0\0\0'),(0x0928,b'\xff'*4)])
+
     def test_the_modem_follows_the_panel(self):
         light=self.root/'backlight'/'panel'; light.mkdir(parents=True)
         power=light/'bl_power'

@@ -68,6 +68,9 @@ RATS = {0: '', 1: 'GPRS', 2: 'EDGE', 3: 'UMTS', 9: 'HSDPA', 10: 'HSUPA', 11: 'HS
 SOCKET = paths.RUN / 'socket'
 # The panel's power, which the shell drives (bl_power 4 = off, 0 = on).
 BACKLIGHT = Path(os.environ.get('OMAMOBILE_SIT_BACKLIGHT', '/sys/class/backlight'))
+# The compositor's DPMS on each connector: caiman's gs_decon blanks the panel
+# this way and leaves its backlight's bl_power at 0.
+DRM = Path(os.environ.get('OMAMOBILE_SIT_DRM', '/sys/class/drm'))
 # GET_RADIO_POWER / IND_RADIO_STATE_CHANGED (MODEM-SIT-RESEARCH 3.1):
 # INITIALIZED and STOP_NETWORK are off, START_NETWORK on, POWER_OFF is the
 # state without a SIM (M4.1i), RESET is unavailable. GET_RADIO_POWER answers
@@ -870,7 +873,8 @@ class Service:
         """Tell the modem when the panel goes off or on, as stock's RIL does:
         with the screen off it sends the optional signal and dormancy reports
         no more (calls, SMS and registration changes still come), so it wakes
-        the AP less. Off only when a backlight positively reads off; never
+        the AP less. Off only when a backlight positively reads off, or every
+        connected DRM connector reads DPMS off; never
         during a call (stock keeps the reports then, and screen-state refuses
         it), and a failed request waits 30 s before the next try. Only with
         [control] follow_screen = yes in modem-sit.conf."""
@@ -886,9 +890,16 @@ class Service:
                 states.append(power.read_text().strip() != '0')
             except OSError:
                 pass
-        if not states:
+        dpms = []
+        for connector in sorted(DRM.glob('card*-*')):
+            try:
+                if (connector/'status').read_text().strip() == 'connected':
+                    dpms.append((connector/'dpms').read_text().strip() != 'On')
+            except OSError:
+                pass
+        if not states and not dpms:
             return
-        on = not any(states)
+        on = not any(states) and not (dpms and all(dpms))
         if on == self.screen_on or (not on and self.live()):
             return
         try:
