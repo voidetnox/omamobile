@@ -11,10 +11,11 @@ it neither flickers nor jumps. brightnessctl sets it (through logind, so no
 root); nothing is written while the panel is off (brightness 0 or
 bl_power not 0).
 
-Manual changes: if the backlight is not where this service left it when the
-next light reading arrives, the difference is kept as an offset (in percent
-points) added to every later target, so a slider move is a bias, not a
-fight. The offset resets when the service restarts.
+Manual changes: the backlight is watched every second. When it is not where
+this service left it (slider, keys), auto-brightness pauses, and every
+further manual move restarts the wait; RESUME_S (OMAMOBILE_AUTOBRIGHTNESS_RESUME_S
+or --resume, default 45) after the last one it takes over again and ramps
+to the light's target. Only stopping the service (the tile) ends it for good.
 
 The backlight is the first /sys/class/backlight entry, or $OMAMOBILE_BACKLIGHT
 or --device.
@@ -27,6 +28,7 @@ import os
 import signal
 import subprocess
 import sys
+import time
 
 NAME = 'net.hadess.SensorProxy'
 PATH = '/net/hadess/SensorProxy'
@@ -40,6 +42,38 @@ HYST_REL = 0.10      # or this fraction of the current target, if larger
 STEP_MS = 100
 STEP_FRAC = 0.25     # each step covers this fraction of the distance, at least 1 point
 YIELD_PCT = 3        # backlight this far from where it was left: the user moved it
+WATCH_S = 1          # how often the backlight is compared with where it was left
+RESUME_S = 45.0      # quiet time after the last manual change before taking over again
+
+
+class Pause:
+    """Manual-change pause: starts on a move, is extended by each further one."""
+
+    def __init__(self, resume_s):
+        self.resume_s = resume_s
+        self.until = None
+        self.seen = None
+
+    @property
+    def active(self):
+        return self.until is not None
+
+    def observe(self, cur, shown, now):
+        """True when cur is a manual change (it starts or extends the pause)."""
+        if self.until is None:
+            if shown is None or abs(cur - shown) <= YIELD_PCT:
+                return False
+        elif cur == self.seen:
+            return False
+        self.until = now + self.resume_s
+        self.seen = cur
+        return True
+
+    def expired(self, now):
+        return self.until is not None and now >= self.until
+
+    def clear(self):
+        self.until = self.seen = None
 
 
 def percent_for_lux(lux):
@@ -95,6 +129,13 @@ def panel_on(dev):
 
 def brightness(dev):
     """Current backlight percent, or None when unreadable or the panel is dark."""
+    try:    # sysfs is world-readable and cheap enough to poll every second
+        base = f'/sys/class/backlight/{dev}/'
+        with open(base + 'brightness') as f, open(base + 'max_brightness') as m:
+            cur, top = int(f.read()), int(m.read())
+        return round(100 * cur / top) if cur > 0 and top > 0 else None
+    except (OSError, ValueError):
+        pass
     r = subprocess.run(['brightnessctl', f'--device={dev}', '--machine-readable', 'info'],
                        capture_output=True, text=True)
     parts = r.stdout.strip().split(',')
@@ -115,7 +156,7 @@ def run(args):
         log('no backlight')
         return 1
     bus = Gio.bus_get_sync(Gio.BusType.SESSION if args.session else Gio.BusType.SYSTEM, None)
-    st = {'target': None, 'shown': None, 'offset': 0, 'base': None, 'timer': 0, 'claimed': False}
+    st = {'target': None, 'shown': None, 'base': None, 'pause': Pause(args.resume), 'timer': 0, 'claimed': False}
 
     def call(method):
         try:
@@ -141,8 +182,28 @@ def run(args):
             return
         subprocess.run(['brightnessctl', f'--device={dev}', '--quiet', 'set', f'{pct}%'])
 
+    def check_manual():
+        """Pause on a manual change; True while paused."""
+        if args.dry_run:
+            return False
+        cur = brightness(dev)
+        if cur is not None and st['pause'].observe(cur, st['shown'], time.monotonic()):
+            if st['timer']:
+                GLib.source_remove(st['timer'])
+                st['timer'] = 0
+            st['shown'] = cur
+            log(f'manual change to {cur}%, paused for {args.resume:g} s')
+        return st['pause'].active
+
+    def start_ramp():
+        if st['shown'] != st['target'] and not st['timer']:
+            st['timer'] = GLib.timeout_add(STEP_MS, tick)
+
     def tick():
         if not panel_on(dev) or (not args.dry_run and brightness(dev) is None):
+            st['timer'] = 0
+            return False
+        if check_manual():
             st['timer'] = 0
             return False
         nxt = step(st['shown'], st['target'])
@@ -152,19 +213,24 @@ def run(args):
             return False
         return True
 
+    def watch():
+        if st['claimed'] and panel_on(dev) and st['shown'] is not None:
+            check_manual()
+            if st['pause'].expired(time.monotonic()):
+                st['pause'].clear()
+                cur = brightness(dev)
+                if cur is not None:
+                    st['shown'] = cur
+                if st['target'] is not None:
+                    log(f'resuming, target {st["target"]}%')
+                    start_ramp()
+        return True
+
     def light(lux):
         if not panel_on(dev):
             return
-        if not args.dry_run and st['shown'] is not None:
-            cur = brightness(dev)
-            if cur is None:
-                return
-            if abs(cur - st['shown']) > YIELD_PCT:
-                st['offset'] += cur - st['shown']
-                st['shown'] = cur
-                log(f'manual change, offset {st["offset"]:+d}')
         st['base'] = retarget(st['base'], percent_for_lux(lux))
-        target = clamp(st['base'] + st['offset'])
+        target = clamp(st['base'])
         if target != st['target']:
             log(f'{lux:g} lux: target {target}%')
         st['target'] = target
@@ -173,8 +239,8 @@ def run(args):
             if cur is None and not args.dry_run:
                 return
             st['shown'] = cur if cur is not None else st['target']
-        if st['shown'] != target and not st['timer']:
-            st['timer'] = GLib.timeout_add(STEP_MS, tick)
+        if not check_manual():
+            start_ramp()
 
     def changed(conn, sender, path, iface, sig, params):
         _i, props, _ = params.unpack()
@@ -197,6 +263,7 @@ def run(args):
                          PATH, None, Gio.DBusSignalFlags.NONE, changed)
     Gio.bus_watch_name_on_connection(bus, NAME, Gio.BusNameWatcherFlags.NONE,
                                      appeared, lambda c, n: st.update(claimed=False))
+    GLib.timeout_add_seconds(WATCH_S, watch)
     loop = GLib.MainLoop()
     GLibUnix.signal_add(GLib.PRIORITY_DEFAULT, signal.SIGTERM, loop.quit)
     GLibUnix.signal_add(GLib.PRIORITY_DEFAULT, signal.SIGINT, loop.quit)
@@ -208,6 +275,9 @@ def main(argv=None):
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     ap.add_argument('--device', help='backlight name in /sys/class/backlight (default: the first)')
     ap.add_argument('--dry-run', action='store_true', help='log the brightness changes instead of making them')
+    ap.add_argument('--resume', type=float, metavar='SECONDS',
+                    default=float(os.environ.get('OMAMOBILE_AUTOBRIGHTNESS_RESUME_S', RESUME_S)),
+                    help='quiet time after a manual change before auto-brightness resumes (default %(default)g)')
     ap.add_argument('--session', action='store_true', help='use the session bus (testing)')
     return run(ap.parse_args(argv))
 

@@ -179,6 +179,17 @@ for start, goal in ((10, 60), (60, 10), (50, 52), (50, 49), (7, 7)):
         cur, n = nxt, n + 1
         assert n < 40
 assert a.step(10, 60) == 22 and a.step(59, 60) == 60
+# manual pause: starts on a move past YIELD_PCT, each further move restarts the wait, expires RESUME_S after the last
+assert a.RESUME_S == 45
+q = a.Pause(45)
+assert not q.observe(50, 50, 0) and not q.observe(52, 50, 1) and not q.active   # within the yield band
+assert q.observe(70, 50, 10) and q.active and not q.expired(54.9)
+assert not q.observe(70, 50, 20) and q.until == 55                              # no new move: wait unchanged
+assert q.observe(75, 50, 30) and q.until == 75 and not q.expired(74.9)          # new move: wait restarts
+assert q.expired(75) and q.active
+q.clear()
+assert not q.active and not q.expired(1e9) and q.observe(90, 50, 100)           # can pause again
+assert not a.Pause(45).observe(10, None, 0)                                      # nothing shown yet: no verdict
 PY
 pass "auto-brightness curve, hysteresis and steps"
 
@@ -204,6 +215,20 @@ SH
   [[ $(grep -c "lux: target" "$tmp/ab-run.log") -le 2 ]] || fail "auto-brightness logs one target for steady light"
   prev=70; while read -r v; do v=${v%\%}; (( v < prev )) || { cat "$tmp/ab.log" >&2; fail "auto-brightness steps only down here"; }; prev=$v; done < "$tmp/ab.log"
   pass "auto-brightness over D-Bus"
+  # a manual change pauses it, and it ramps back to the lux target after --resume seconds of quiet
+  echo 70 > "$tmp/ab"; rm -f "$tmp/ab.log"
+  PATH=$tmp/abin:$PATH AB_STATE=$tmp/ab GIO_USE_VFS=local dbus-run-session -- bash -c '
+    PYTHONPATH=lib python3 lib/sensor_proxy.py --backend test --session 2> /dev/null & p=$!
+    sleep 1
+    (sleep 5; echo 80 > "$AB_STATE"; sleep 2; echo 81 > "$AB_STATE"; sleep 1.5; cp "$AB_STATE" "$AB_STATE.mid") &
+    timeout 13 python3 lib/autobrightness.py --session --device fake --resume 3 2> '"$tmp"'/ab-pause.log || true
+    kill $p' || true
+  grep -q "manual change to 80%" "$tmp/ab-pause.log" || { cat "$tmp/ab-pause.log" >&2; fail "auto-brightness notices a manual change"; }
+  [[ $(grep -c "manual change" "$tmp/ab-pause.log") == 2 ]] || fail "a second manual move extends the pause"
+  [[ $(cat "$tmp/ab.mid") == 81 ]] || fail "auto-brightness stays out of the way while paused"
+  grep -q "resuming, target 23%" "$tmp/ab-pause.log" || { cat "$tmp/ab-pause.log" >&2; fail "auto-brightness resumes after the pause"; }
+  [[ $(cat "$tmp/ab") == 23 ]] || fail "auto-brightness ramps back to the lux target after the pause"
+  pass "auto-brightness pauses on a manual change and resumes"
 fi
 
 # gyroscope over D-Bus: an fd stream, the fastest claim sets the rate, and
