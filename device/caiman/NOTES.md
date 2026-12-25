@@ -360,3 +360,134 @@ tegu's C2 never woke from s2idle.
 - [V] Separate: omamobile-sitd started 2 s before the CP reached ONLINE,
   its `omamobile-modem-cp state` ExecStartPre failed, and with Restart=no
   it stayed failed.
+
+## 2026-12-26: network Doze (omamobile-doze, omamobile-modem-sit 0.3.60)
+
+Design. [I] = not measured yet; the runbook below measures it.
+
+- **Where.** `omamobile-doze` in omamobile-modem-sit (`lib/doze.py`, root system
+  service `omamobile-doze.service`, not enabled by the package, plus the
+  system-sleep hook `omamobile-doze`). The device-specific part is
+  `/usr/lib/omamobile/modem-sit.conf.d/10-omamobile-caiman.conf` (device-caiman
+  0.0.11): `active_cmd` thaws tailscaled when the screen comes on; `ap_active`
+  is a commented line.
+- **Who does what.** Doze owns the schedule, the data gate, the RTC alarm and
+  the log. `omamobile-sleepd` (user) still decides whether to suspend and
+  calls `systemctl suspend`; it only refuses while `/run/omamobile-doze/window-until`
+  is in the future (sleepd 0.2.183), so a window is never cut by the 5 s
+  dark-resume grace and the next sleep follows within a 2 s poll of its end.
+  Doze never suspends. Without sleepd's toggle on, Doze still gates data but
+  nothing sleeps.
+- **State.** One file, `/run/omamobile-doze/state.json`, read and written under
+  `flock` by the daemon (1 s tick) and by the hook, so a hook works with a
+  stalled daemon and the daemon with a skipped hook. Time is CLOCK_REALTIME
+  (counts the sleep). The hook is inert when the service is stopped (no state file).
+- **Ladder** (`[doze] ladder`, default `15:8*3 30:8*2 60:8 120:8 900:60 1800:60`:
+  sleep:window in s, last rung repeats). Screen off and no hold for `idle_after`
+  (30 s) -> rung 0. A window opens when `next_wake` passes (the RTC alarm woke the
+  phone, or the clock says so if the phone never slept); a quiet window
+  (< `traffic_bytes`, 64 KiB, summed over `rmnet* wlp*`, counter resets after a
+  Wi-Fi reload counted from 0) climbs a rung; a busy one, an SMS, or an
+  activity window resets to rung 0. An early wake (modem, key) changes
+  nothing: the next `pre` re-arms the remaining time.
+- **RTC.** `pre` (sleep hook, root) writes `/sys/class/rtc/rtc0/wakealarm`
+  `+N`; `post` clears it and, if it fired (now >= alarm - 2 s), opens the window
+  before logind announces the resume (so sleepd sees the window before its grace
+  runs out). `pre` evaluates the screen and holds itself, so a power-key sleep
+  before `idle_after` still dozes; with the screen on or a hold, no alarm.
+- **Data off/on.** The gate is the file `/run/omamobile-sit/data-doze`,
+  watched by `omamobile-sit-data` (0.5 s): route removed, established TCP flows
+  to the bearer's address reset while the route still carries the RST (the
+  0.3.59 mechanism), resolver restored; the bearer, IMS and sitd's SIT channels
+  are untouched, so calls and SMS don't depend on it. A window removes the gate
+  and the route returns at once if nothing else leads out (Wi-Fi, reloaded by the
+  device-caiman hook on every wake, takes about 10 s: a window shorter than that is
+  cellular only); behind Wi-Fi the 700 route stays away until Wi-Fi drops. The gate
+  is ignored while the screen is on (`dozing()` reads the backlight/DPMS), whatever
+  Doze or its state file says.
+- **Call/SMS reset.** sitd's world-readable `/run/omamobile-sit/state.json`
+  (numbers-free): a call in `LIVE` states is a hold (data on, no Doze); an
+  increase of `sms.unread` while dozing is an SMS: rung 0 and a 20 s window.
+  A deleted message is not an arrival. No second subscriber on sitd's socket.
+- **Holds** (data on, rung 0, Doze waits; `[doze] hold_*`): an established TCP
+  flow on port 22 either way, `rsync aria2c wget curl pacman` running, units
+  (`hold_units`), Stay awake, a logind block-sleep inhibitor (call, GNSS), a
+  RUNNING PipeWire sink (read through each user's pulse socket), sustained
+  rx >= 200 KB/s over 5 s. `ss` failing counts as a hold (the cost of sleeping
+  under an SSH user is higher than staying up).
+- **ap_active.** `[doze] ap_active = /sys/devices/platform/cpif/modem/ap_active`
+  gets 0 while dozing (also during windows) and 1 whenever Doze lets go.
+  Off by default: [I] whether the CP still wakes the AP for a CS call/SMS
+  with it low. Enable only after runbook step 5.
+- **Failure modes.** Daemon exit or stop: `ExecStopPost=omamobile-doze release`
+  removes the gate, clears the alarm, writes ap_active 1, runs `active_cmd`
+  (thaw); a start does the same first (a killed run). `enabled = no`
+  does it within 1 s. A hung daemon with the screen on: sit-data ignores the gate.
+  A hung daemon with the screen off: data stays off and the phone keeps its
+  last alarm (a missed window, not a lost call: the modem wakes for calls and
+  SMS). tailscaled is thawed by `active_cmd` on any transition to awake.
+  RTC alarm write failure is logged and the window opens at the next wake.
+- **Log.** journal (`journalctl -u omamobile-doze`) and
+  `/var/lib/omamobile-doze/windows.tsv`: `time event rung planned_s slept_s
+  reason rx_bytes hold decision` (`wake` rows: slept vs planned, wake IRQ in
+  `hold`; `close` rows: bytes and the decision; `awake`/`doze`/`reset` rows).
+  Tune `ladder`, `window`, `traffic_bytes`, `hold_*` from it. No adaptive
+  rule yet: with the data, a rule such as "three busy windows at rung <= 1
+  with no screen or SMS -> raise traffic_bytes" is a small step.
+- **Not in this version.** Deactivating the internet bearer itself (the
+  modem's PDN): [I] it can detach an LTE-only registration and take SMS with
+  it; the route gate is the safe first step. If the runbook shows the CP still
+  wakes the AP for downlink on a gated bearer, that is the next design.
+
+### Conflicts with the premise
+
+- sitd's incoming-call handling is IMS-only (`IND_AIMS_CALL_RING` 0x0d01);
+  there is no CS call path in sitd, and these notes (2026-12-22) say IMS
+  fails on caiman. A CS call wakes the AP through the CP (`cp2ap_wakeup`) but
+  nothing presents it, and Doze sees no `ringing-in` for it: only a wake
+  that is not the alarm. Incoming SMS has CS (0x010c/0x010d) and IMS paths.
+  Doze is unaffected (it never touches the SIT channels) but the call test
+  below will fail until a CS call path exists.
+
+### Runbook (on the phone, with the owner's consent)
+
+Install: `tools/phone-install-package omamobile-modem-sit omamobile-device-caiman omamobile-shell`
+(or the usual build), `omarchy-toggle omamobile-sleep on`, restart the
+user session for sleepd. Nothing else changes until step 1.
+
+1. Baseline, 10 min, screen off, Doze off: `sudo journalctl -f -u omamobile-sitd`
+   aside, note `grep -c . /proc/interrupts` line of `cp2ap_wakeup` (IRQ 74)
+   before and after, and the sleep lengths from `journalctl -u omamobile-sleepd`.
+2. Enable: `sudo systemctl enable --now omamobile-doze`. Screen on: check
+   `omamobile-doze status` says `active, data on` and `ip route` has the
+   metric-700 default (if no Wi-Fi) within 2 s of lighting the panel.
+3. 40 min idle: lock, screen off, hands off, no SSH (use the serial/USB
+   console or reconnect afterwards; an SSH session is a hold). Afterwards:
+   `awk -F'\t' '$2=="wake"||$2=="close"' /var/lib/omamobile-doze/windows.tsv`.
+   Expect: rungs 0..8 in about the first 6 min then 15 min and 30 min sleeps;
+   `wake` rows with `reason=timer` and `slept_s` within 3 s of `planned_s`;
+   `close` rows with rx_bytes below 65536. Early wakes (`reason=other`) with
+   the IRQ in the last-but-one column show what still wakes it: count them and
+   compare IRQ 74 with step 1. A rung that keeps resetting (rx_bytes high) names
+   the chatty window; raise `traffic_bytes` or add a hold, then edit
+   `/etc/omamobile/modem-sit.conf` (applies in 1 s).
+4. SMS during a long sleep (after the 15 min rung): send one from another
+   phone. Expect the phone to wake within seconds, a `reset` row with `SMS`,
+   an `activity` window, ladder at rung 0, the message in `omamobile-sit sms list`.
+5. Call during a long sleep: ring the number. Expect a wake; with IMS failing
+   (see above) there is no ring UI, but the wake and the log row should
+   appear. Only if 4 and 5 hold at ap_active unset: uncomment `ap_active` in
+   a `[doze]` section of `/etc/omamobile/modem-sit.conf`, repeat 3-5, compare
+   IRQ 74 counts and the `rx`/wake rows.
+6. Data back on the lit screen: press power during a long sleep and during
+   a window; `date +%s.%N; ip route | grep 700` until the route returns, and
+   `systemctl is-active tailscaled`/`systemctl show -p FreezerState tailscaled`
+   thawed. Expect under 3 s on cellular, Wi-Fi in about 10-20 s.
+7. Holds: open an SSH session during sleep 3 (it can only open in a window:
+   try from the phone, `ssh` out to the laptop, in a window); `rsync` a large
+   file; play audio. Expect `awake ... hold: ...` and data on until it ends.
+8. Disable instantly (any of): `sudo systemctl disable --now omamobile-doze`
+   (releases data, ap_active and the alarm), `sudo sed -i 's/^enabled = yes/enabled = no/' /etc/omamobile/modem-sit.conf`
+   (within 1 s), or lighting the screen (data is never gated then).
+   Manual cleanup if ever needed: `sudo rm -f /run/omamobile-sit/data-doze`,
+   `echo 0 | sudo tee /sys/class/rtc/rtc0/wakealarm`.

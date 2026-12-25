@@ -84,6 +84,7 @@ for f in usr/bin/reboot-to usr/bin/caiman-tcpc-switch usr/bin/omamobile-caiman-u
   usr/bin/omamobile-caiman-aoc-start usr/lib/systemd/system/omamobile-caiman-aoc.service usr/lib/modprobe.d/omamobile-caiman-aoc.conf \
   usr/share/uwsm/env.d/omamobile-caiman-graphics \
   usr/lib/systemd/system/omamobile-sitd.service.d/10-device-modem.conf \
+  usr/lib/omamobile/modem-sit.conf.d/10-omamobile-caiman.conf \
   etc/pacman.d/omamobile-mirrorlist; do
   [[ -e $tmp/root/$f ]] || fail "stages $f"
 done
@@ -204,3 +205,6 @@ done
 grep -q 'Wants=omamobile-caiman-graphics-confirm.timer' "$tmp/root/usr/lib/systemd/system/display-manager.service.d/10-omamobile-caiman.conf" \
   || fail "the display manager starts the confirm timer"
 pass "the unit is gated, ordered before the display manager, the session reads the card"
+python3 -c 'import configparser,sys; c=configparser.ConfigParser(interpolation=None); c.read(sys.argv[1]); assert c["doze"]["active_cmd"]' \
+  "$tmp/root/usr/lib/omamobile/modem-sit.conf.d/10-omamobile-caiman.conf" || fail "the Doze defaults parse and thaw tailscaled when the screen comes on"
+pass "the Doze device defaults are staged"
