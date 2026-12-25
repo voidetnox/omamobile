@@ -22,7 +22,9 @@ that sends but receives nothing, and then answers no ping either, loses its
 default route, and gets it back as soon as nothing else is left: otherwise a
 dead bearer's route plus its DNS can outlive a short Wi-Fi outage, make
 NetworkManager's connectivity check fail through it and keep the phone
-offline with Wi-Fi up.
+offline with Wi-Fi up. That ping is sent only while cellular is the sole way
+out and the screen is on: behind Wi-Fi, or with the panel off, nothing of ours
+goes over rmnet and the modem's wakes of the AP are all that is left.
 
 Around a system sleep the default route is taken away (SleepHold): at
 logind's announcement NetworkManager takes Wi-Fi down, and a route through
@@ -80,6 +82,46 @@ def looks_silent(routed, before, after):
     """The routed bearer sent packets but received nothing since the last
     check. Not proof: a few router solicitations get no answer on a live one."""
     return routed and after[1] > before[1] and after[0] == before[0]
+
+
+def screen_off():
+    """True only when a backlight positively reads off, or every connected DRM
+    connector reads DPMS off (service.follow_screen's rule); unknown is on."""
+    backlight = Path(os.environ.get('OMAMOBILE_SIT_BACKLIGHT', '/sys/class/backlight'))
+    drm = Path(os.environ.get('OMAMOBILE_SIT_DRM', '/sys/class/drm'))
+    states, dpms = [], []
+    for power in sorted(backlight.glob('*/bl_power')):
+        try:
+            states.append(power.read_text().strip() != '0')
+        except OSError:
+            pass
+    for connector in sorted(drm.glob('card*-*')):
+        try:
+            if (connector/'status').read_text().strip() == 'connected':
+                dpms.append((connector/'dpms').read_text().strip() != 'On')
+        except OSError:
+            pass
+    return any(states) or bool(dpms and all(dpms))
+
+
+def probe_due(others, off):
+    """The dead-bearer ping goes out only when cellular is the sole way out
+    and the screen is on: behind Wi-Fi the route carries nothing of ours, and
+    any probe would wake the AP from suspend."""
+    return not others and not off
+
+
+def kill_flows(address):
+    """Reset the established TCP flows bound to the bearer's address, while its
+    route still exists to carry the RST. Flows opened over cellular while
+    Wi-Fi was away (tailscaled's DERP, ssh) keep that source address for good;
+    the remote end then keeps retransmitting into rmnet and wakes the AP
+    through the CP. Best effort: needs CONFIG_INET_DIAG_DESTROY."""
+    try:
+        subprocess.run(['ss', '-K', '-n', '-t', 'state', 'established', 'src', address],
+                       capture_output=True, timeout=5)
+    except (OSError, subprocess.SubprocessError):
+        pass
 
 
 def internet_path(routed, others):
@@ -272,8 +314,10 @@ def wait_for_bearer(seconds):
         time.sleep(1)
 
 
-# How long after a sleep the cellular default route waits for Wi-Fi.
-RETURN_GRACE = 10
+# How long after a sleep the cellular default route waits for Wi-Fi: past
+# device-caiman's brcmfmac reload plus NetworkManager's reconnect (about 10 s
+# on a good day); sooner, the whole phone's traffic opens flows on rmnet.
+RETURN_GRACE = 40
 SLEEP_MATCH = ("type='signal',interface='org.freedesktop.login1.Manager',"
                "member='PrepareForSleep'")
 
@@ -427,9 +471,10 @@ def main():
         seen = counters(json.loads(run('ip', '-j', '-s', 'link', 'show', 'dev', dev)))
         check_at = time.monotonic() + 30
         hold = SleepHold()
+        was_cellular = False
 
         def watch():
-            nonlocal last, seen, check_at
+            nonlocal last, seen, check_at, was_cellular
             routes = json.loads(run('ip', '-j', 'route', 'show', 'default'))
             routed = any(r.get('dev') == dev for r in routes)
             others = [r for r in routes if r.get('dev') != dev]
@@ -444,6 +489,9 @@ def main():
             # With Wi-Fi up but rated limited, the carrier's DNS would keep
             # NetworkManager's own check failing and Wi-Fi penalised.
             cellular = routed and not others
+            if was_cellular and others:
+                kill_flows(address)
+            was_cellular = cellular
             resolver.update(cellular, dns)
             path = internet_path(routed, others)
             if path != last:
@@ -461,7 +509,8 @@ def main():
                 print('Nothing else leads out; the cellular default route is back', flush=True)
             elif time.monotonic() >= check_at:
                 now = counters(json.loads(run('ip', '-j', '-s', 'link', 'show', 'dev', dev)))
-                if looks_silent(routed, seen, now) and not answers(dev):
+                if (probe_due(others, screen_off()) and looks_silent(routed, seen, now)
+                        and not answers(dev)):
                     run('ip', 'route', 'del', 'default', 'dev', dev, 'metric', '700')
                     print('Cellular bearer carries nothing; its default route is removed', flush=True)
                     now = counters(json.loads(run('ip', '-j', '-s', 'link', 'show', 'dev', dev)))
@@ -473,6 +522,7 @@ def main():
                 return
             routes = json.loads(run('ip', '-j', 'route', 'show', 'default'))
             routed = any(r.get('dev') == dev and r.get('metric') == 700 for r in routes)
+            kill_flows(address)
             if hold.announced(routed):
                 run('ip', 'route', 'del', 'default', 'dev', dev, 'metric', '700')
                 print('Sleep announced; the cellular default route is away until it is over', flush=True)

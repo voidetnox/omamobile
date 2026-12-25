@@ -1,12 +1,14 @@
 # SPDX-License-Identifier: MIT
 import env  # noqa: F401  (paths and sys.path first)
+import os
 from pathlib import Path
+import shutil
 import subprocess
 import tempfile
 import unittest
 from unittest.mock import patch
 import data_network
-from data_network import Resolver, SleepHold, configuration, counters, guarded, internet_path, looks_silent, sleep_signal
+from data_network import Resolver, SleepHold, configuration, counters, guarded, internet_path, looks_silent, kill_flows, probe_due, screen_off, sleep_signal
 
 class ResolverTests(unittest.TestCase):
     def test_fallback_restoration_preserves_new_wifi_dns(self):
@@ -75,6 +77,32 @@ class RouteTests(unittest.TestCase):
         hold.over(now=300)
         hold.cancel()
         self.assertFalse(hold.returns(others=True, now=301))
+
+    def test_the_bearer_ping_waits_for_cellular_alone_and_the_screen_on(self):
+        self.assertTrue(probe_due(others=[], off=False))
+        self.assertFalse(probe_due(others=[{'dev': 'wlp1s0'}], off=False))   # behind Wi-Fi
+        self.assertFalse(probe_due(others=[], off=True))                     # panel off
+        self.assertFalse(probe_due(others=[{'dev': 'wlp1s0'}], off=True))
+
+    def test_the_screen_reads_off_by_dpms_or_backlight_and_unknown_is_on(self):
+        drm = Path(os.environ['OMAMOBILE_SIT_DRM']) / 'card0-DSI-1'
+        drm.mkdir(parents=True, exist_ok=True)
+        (drm/'status').write_text('connected\n')
+        try:
+            (drm/'dpms').write_text('Off\n')
+            self.assertTrue(screen_off())
+            (drm/'dpms').write_text('On\n')
+            self.assertFalse(screen_off())
+        finally:
+            shutil.rmtree(drm)
+        self.assertFalse(screen_off())
+
+    def test_flows_on_the_bearer_address_are_reset_and_a_missing_ss_is_fine(self):
+        with patch('data_network.subprocess.run') as run:
+            kill_flows('192.0.2.7')
+        self.assertEqual(run.call_args[0][0][-2:], ['src', '192.0.2.7'])
+        with patch('data_network.subprocess.run', side_effect=OSError):
+            kill_flows('192.0.2.7')
 
     def test_counters_read_ip_json(self):
         stats=[{'stats64':{'rx':{'bytes':0,'packets':0},'tx':{'bytes':900,'packets':12}}}]
