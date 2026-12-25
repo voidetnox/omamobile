@@ -14,6 +14,12 @@ without grabbing it (the shell and the fingerprint bridge keep reading it).
 The touchscreen is the first input device with INPUT_PROP_DIRECT, BTN_TOUCH
 and ABS_MT_POSITION_X, whatever its driver; with none it waits for one.
 
+A lit screen with no touch for LOCK_DARK_AFTER seconds (10, or
+OMAMOBILE_LOCK_DARK_AFTER; 0 turns it off) is blanked when it is locked
+(omamobile-keys idle-blank, the power key's way): Omarchy's lock arms its own
+blank timer only when it is woken through its IPC, so a panel lit any other
+way (dpms on, a wake it never heard of) stayed lit behind the lock for good.
+
 In a pocket, as Android does: when the phone has a proximity sensor
 (iio-sensor-proxy's net.hadess.SensorProxy, HasProximity; omamobile-sensors
 on the AoC phones), the first touch on a dark screen claims it, and a double
@@ -43,6 +49,7 @@ WAIT = 5           # s between looks for a touchscreen
 FRESH = 0.3        # s after the claim before ProximityNear counts (the sensor reports every 0.2 s)
 RELEASE_AFTER = 2  # s of no touches before the proximity claim ends
 DBUS_TIMEOUT = 200 # ms for each call to the sensor proxy
+LOCK_DARK_RECHECK = 10  # s between looks at whether an idle lit screen is locked
 
 EV_KEY, EV_ABS = 0x01, 0x03
 BTN_TOUCH = 0x14a
@@ -212,6 +219,47 @@ def lock_dark_unlocked():
     subprocess.run(["omamobile-keys", "dark-unlocked"], check=False)
 
 
+def lock_dark_after():
+    try:
+        return max(0.0, float(os.environ.get("OMAMOBILE_LOCK_DARK_AFTER", "10")))
+    except ValueError:
+        return 10.0
+
+
+class LitIdle:
+    """When to ask omamobile-keys to blank a lit screen: `after` seconds past
+    the later of the screen's lighting and the last touch, then again every
+    `recheck` s while it stays lit (it may not have been locked yet: the idle
+    lock comes 60 s in), and at once after the next touch's quiet time."""
+
+    def __init__(self, after, recheck=LOCK_DARK_RECHECK):
+        self.after = after
+        self.recheck = recheck
+        self.lit_since = None
+        self.checked = None
+
+    def next_check(self):
+        since = self.lit_since
+        return since + self.after if self.checked is None or self.checked < since else self.checked + self.recheck
+
+    def due(self, now, dark, last_touch):
+        """True when to ask now. `last_touch` is on the same clock as `now`."""
+        if dark:
+            self.lit_since = self.checked = None
+            return False
+        if self.lit_since is None:
+            self.lit_since = now
+        self.lit_since = max(self.lit_since, last_touch)
+        if now < self.next_check():
+            return False
+        self.checked = now
+        return True
+
+
+def idle_blank():
+    subprocess.run(["omamobile-keys", "idle-blank"], check=False)
+
+
 def has_dsi(sysfs="/sys"):
     """Whether screen_dark() can tell: a phone with no DSI connector reads as
     dark for the proximity claim, but must not be locked for it."""
@@ -240,6 +288,8 @@ def watch(fd, prox):
         dpms_paths = dsi_dpms_paths()
         can_tell = bool(dpms_paths)
         was_dark = screen_dark(paths=dpms_paths) if can_tell else False
+        after = lock_dark_after()
+        lit = LitIdle(after) if can_tell and after > 0 else None
         while True:
             # The screen went dark: lock it if unlocked, before a touch on it
             # can reach the app underneath.
@@ -248,6 +298,8 @@ def watch(fd, prox):
                 if dark and not was_dark:
                     lock_dark_unlocked()
                 was_dark = dark
+                if lit and lit.due(time.monotonic(), dark, last_touch):
+                    idle_blank()
             # Nothing to read for a moment: the proximity claim ends after
             # RELEASE_AFTER of no touches, and the screen is looked at again.
             poll = poll_timeout(was_dark, prox.claimed_at is not None)
@@ -258,6 +310,7 @@ def watch(fd, prox):
             data = os.read(fd, EVENT.size * 64)
             if not data:
                 return
+            last_touch = time.monotonic()
             for i in range(0, len(data) - EVENT.size + 1, EVENT.size):
                 sec, usec, type_, code, value = EVENT.unpack_from(data, i)
                 if type_ == EV_KEY and code == BTN_TOUCH and value == 1:

@@ -229,6 +229,18 @@ echo true >"$t/locked"; echo false >"$t/dpms"
 darku; [[ ! -s $log ]] || fail "dark and locked: dark-unlocked does nothing"
 echo "ok - a screen gone dark while unlocked locks, as on Android"
 
+# A lit screen idle behind the lock (omamobile-doubletap tells): it goes dark
+# as the short press does it. Unlocked, or already dark: nothing.
+idleb() { reset; keys idle-blank; }
+echo true >"$t/locked"; echo true >"$t/dpms"
+idleb; before "omarchy-shell lock dark" "omarchy-brightness-display off" || fail "idle, locked and lit: the lock hears it, then the panel goes off"
+grep -q "omarchy-system-lock" "$log" && fail "idle, locked and lit: no new lock"
+echo false >"$t/locked"; echo true >"$t/dpms"
+idleb; [[ ! -s $log ]] || fail "idle, unlocked and lit: nothing"
+echo true >"$t/locked"; echo false >"$t/dpms"
+idleb; [[ ! -s $log ]] || fail "idle, locked and dark: nothing"
+echo "ok - a lit locked screen idle for a while goes dark as a short press does it"
+
 # A lock slower than the long-press timer (it takes about a second on the
 # phone) must not turn the short press into a long one that wakes the lock.
 cat >"$t/bin/hyprctl" <<STUB

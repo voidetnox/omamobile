@@ -22,6 +22,10 @@
 #   dark-unlocked       omamobile-doubletap, when the screen has gone dark
 #                       while unlocked: it locks, so a dark phone is a
 #                       locked one, as on Android
+#   idle-blank          omamobile-doubletap, a lit screen with no touch for
+#                       a while: locked, it goes dark as a short press makes
+#                       it (the lock's own blank timer never saw whatever
+#                       lit it); unlocked or already dark, nothing
 #   volume down alone   lowers the volume after a 0.15 s wait for power
 #   volume up           raises the volume
 #   power + volume up held together, when turned on in the voice settings
@@ -182,6 +186,13 @@ sleep_now() {
   command -v omamobile-sleepd >/dev/null || return 0
   omarchy-shell lock status 2>/dev/null | grep -c '"secure":true' >/dev/null || return 0
   omamobile-sleepd now >/dev/null 2>&1 &
+}
+
+# The short press's way of blanking a lit lock, for omamobile-doubletap.
+idle_blank() {
+  lock_dark
+  omarchy-brightness-display off
+  sleep_now
 }
 
 long_press() {
@@ -583,8 +594,13 @@ case "${1:-}" in
     omarchy-system-lock
     lock_dark
     ;;
+  idle-blank)
+    locked || exit 0
+    screen_off && exit 0
+    serially idle_blank
+    ;;
   *)
-    echo "Usage: omamobile-keys power-down|power-up|volume-down|volume-up|volume-up-release|wake|double-tap|dark-unlocked" >&2
+    echo "Usage: omamobile-keys power-down|power-up|volume-down|volume-up|volume-up-release|wake|double-tap|dark-unlocked|idle-blank" >&2
     exit 1
     ;;
 esac

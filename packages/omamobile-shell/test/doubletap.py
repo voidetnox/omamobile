@@ -162,4 +162,22 @@ check("poll_timeout: dark with proximity claim uses fast poll",
 check("poll_timeout: lit screen uses fast poll",
       dt.poll_timeout(False, False) == dt.DARK_POLL and dt.poll_timeout(False, True) == dt.DARK_POLL)
 
+# A lit screen idle for `after` s is asked about at once, then every `recheck` s; a touch or the screen going dark starts over
+li = dt.LitIdle(10, 10)
+check("lit idle: not asked at the start", not li.due(100, False, 0))
+check("lit idle: not asked before the delay", not li.due(109.9, False, 0))
+check("lit idle: asked after the delay", li.due(110, False, 0))
+check("lit idle: not asked again at once", not li.due(111, False, 0) and not li.due(119.9, False, 0))
+check("lit idle: asked again after the recheck", li.due(120, False, 0) and not li.due(125, False, 0))
+check("lit idle: a touch restarts the delay", not li.due(129, False, 128) and not li.due(137.9, False, 128) and li.due(138, False, 128))
+check("lit idle: dark resets", not li.due(140, True, 128) and li.lit_since is None)
+check("lit idle: lit again counts from the lighting", not li.due(200, False, 128) and not li.due(209.9, False, 128) and li.due(210, False, 128))
+check("lit idle: a touch while dark doesn't count as idle time", not li.due(300, True, 299) and not li.due(300, False, 299) and li.due(310, False, 299))
+os.environ["OMAMOBILE_LOCK_DARK_AFTER"] = "25"
+check("lock_dark_after: env knob", dt.lock_dark_after() == 25)
+os.environ["OMAMOBILE_LOCK_DARK_AFTER"] = "x"
+check("lock_dark_after: junk falls back to 10", dt.lock_dark_after() == 10)
+del os.environ["OMAMOBILE_LOCK_DARK_AFTER"]
+check("lock_dark_after: default 10", dt.lock_dark_after() == 10)
+
 sys.exit(1 if failures else 0)
