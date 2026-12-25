@@ -30,7 +30,9 @@
 #   - an SSH session is open (the USB link drops while the phone sleeps);
 #   - something holds a logind sleep inhibitor in block mode (a call, GNSS,
 #     systemd-inhibit --what=sleep);
-#   - a PipeWire sink is RUNNING (media playing).
+#   - a PipeWire sink is RUNNING (media playing);
+#   - an omamobile-doze window is open (its data window; the file holds the
+#     time it ends, and the sleep follows within a poll of that).
 set -u
 
 int() { [[ $1 =~ ^[0-9]+$ ]] && echo "$1" || echo "$2"; }
@@ -56,6 +58,8 @@ retry=30
 sys=${OMAMOBILE_SLEEP_SYSFS:-/sys}
 proc=${OMAMOBILE_SLEEP_PROCFS:-/proc}
 stay_awake=$HOME/.local/state/omarchy/indicators/stay-awake  # omarchy-toggle-idle
+doze_until=${OMAMOBILE_DOZE_RUN:-/run/omamobile-doze}/window-until
+doze_said='a Doze window is open'
 unit=omamobile-sleepd.service
 
 log() { echo "omamobile-sleepd: $*"; }
@@ -121,6 +125,16 @@ playing() {
   pactl list short sinks 2>/dev/null | awk -F'\t' '$NF == "RUNNING" { print $2; exit }'
 }
 
+# omamobile-doze's data window is open: its file holds the end (epoch s), 0 or
+# nothing without a window. Read without starting a process.
+doze_open() {
+  local u= n
+  read -r u 2>/dev/null <"$doze_until" || return 1
+  [[ $u =~ ^[0-9]+$ ]] || return 1
+  if [[ -n ${OMAMOBILE_SLEEP_CLOCK:-} ]]; then read -r n <"$OMAMOBILE_SLEEP_CLOCK"; else printf -v n '%(%s)T' -1; fi
+  ((u > n))
+}
+
 # Why sleep isn't allowed now; prints nothing and fails when it is.
 refusal() {
   local who
@@ -128,6 +142,7 @@ refusal() {
   screen_off || { echo "the screen is on"; return 0; }
   secure || { echo "the lock isn't secure"; return 0; }
   [[ -e $stay_awake ]] && { echo "Stay awake is on"; return 0; }
+  doze_open && { echo "$doze_said"; return 0; }
   ssh_open && { echo "an SSH session is open"; return 0; }
   who=$(blockers | head -n 1)
   [[ -n $who ]] && { echo "a sleep inhibitor is held ($who)"; return 0; }
@@ -261,7 +276,8 @@ watch() {
     # logind's signal (evt) and in suspend_stats, since a raw freeze sends no
     # signal and a power-key wake after one must light the PIN pad now, not
     # at the next full check.
-    if [[ -n $refused_at ]] && ((!evt && t < refused_at + recheck)) && dark && no_resume; then
+    # A Doze window ends in seconds, not in recheck: it is looked at every poll.
+    if [[ -n $refused_at ]] && ((!evt && t < refused_at + recheck)) && [[ $said != "$doze_said" ]] && dark && no_resume; then
       pause "$poll"
       continue
     fi

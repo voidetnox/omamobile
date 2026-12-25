@@ -65,7 +65,7 @@ reset() {
   printf ' 111:         76          1  gpa10   0 Edge      KEY_POWER\n' >>"$t/proc/interrupts"
   printf ' 59:         12          0  gpa4   0 Edge      Power\n' >>"$t/proc/interrupts"
   rm -f "$t/wake_irq" "$t/sys/power/pm_wakeup_irq" "$t/on_resume" "$t/now_at" "$t/off_at" "$t/lit_at" "$t/release_at" "$t/woke_at" "$t/active" "$t/home/.local/state/omarchy/indicators/stay-awake"
-  : >"$t/lockcalls"
+  : >"$t/lockcalls"; rm -rf "$t/doze"; export OMAMOBILE_DOZE_RUN="$t/doze"
 }
 # Watch until the fake clock reaches 1000 + $1.
 watch() {
@@ -111,6 +111,16 @@ refused "a RUNNING sink" 'printf "50\talsa_output.aoc\tPipeWire\ts16le 2ch 48000
 grep -c 'not sleeping: audio is playing (alsa_output.aoc)' "$t/out" >/dev/null || fail "the playing sink is named"
 refused "Stay awake" 'mkdir -p "$t/home/.local/state/omarchy/indicators"; touch "$t/home/.local/state/omarchy/indicators/stay-awake"'
 echo "ok - sleepd: never with the toggle off, the screen on, an insecure lock, SSH, an inhibitor, media or Stay awake"
+
+# An omamobile-doze window holds the sleep until it ends, and the sleep follows within a poll, not a 30 s recheck.
+reset; mkdir "$t/doze"; echo 1075 >"$t/doze/window-until"; watch 200
+at=$(first_at); [[ -n $at ]] && ((at >= 1075 && at <= 1079)) || fail "an open Doze window holds the sleep until it ends (at ${at:-never})"
+grep -c 'not sleeping: a Doze window is open' "$t/out" >/dev/null || fail "the Doze window is named"
+reset; mkdir "$t/doze"; echo 0 >"$t/doze/window-until"; watch 100
+at=$(first_at); ((at >= 1030 && at <= 1034)) || fail "a closed window (0) holds nothing (at ${at:-never})"
+reset; mkdir "$t/doze"; echo junk >"$t/doze/window-until"; watch 100
+at=$(first_at); ((at >= 1030 && at <= 1034)) || fail "an unreadable window file holds nothing (at ${at:-never})"
+echo "ok - sleepd: waits out an omamobile-doze window, sleeps at its end"
 
 # A refusal that holds (the 9a's modem keeps its inhibitor for the whole boot): checked again every
 # OMAMOBILE_SLEEP_RECHECK seconds (30), with only the backlight and suspend_stats read by the 2 s polls between. The
