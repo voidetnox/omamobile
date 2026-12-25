@@ -1,0 +1,41 @@
+#!/bin/bash
+# SPDX-License-Identifier: MIT
+# Called by the Wi-Fi sleep hook (hooks run in parallel, so only that hook can order it against rmmod).
+# pre: freeze tailscaled, then drop its flows on rmnet0. post: thaw once Wi-Fi is back, or after 20 s.
+# Without this every sleep makes tailscaled see wlp1s0 vanish and re-probe control and DERP over LTE.
+root=${OMAMOBILE_CAIMAN_ROOT:-}
+UNIT=tailscaled.service
+WAIT=omamobile-caiman-tailscaled-thaw
+MARK=$root/run/omamobile/tailscaled-frozen
+IF=${OMAMOBILE_CAIMAN_WIFI_IF:-wlp1s0}
+WWAN=${OMAMOBILE_CAIMAN_WWAN_IF:-rmnet0}
+say() { logger -t omamobile-caiman-tailscale-sleep "$*"; }
+thaw() { timeout 10 systemctl thaw "$UNIT" || say "thaw failed"; rm -f "$MARK"; }
+case $1 in
+  pre)
+    timeout 5 systemctl stop "$WAIT.service" 2>/dev/null   # a thaw still pending from the last resume
+    [[ -e $MARK ]] && exit 0                                # still frozen by us: stay frozen
+    systemctl is-active --quiet "$UNIT" 2>/dev/null || exit 0
+    [[ $(systemctl show -p FreezerState --value "$UNIT" 2>/dev/null) == running ]] || exit 0
+    mkdir -p "${MARK%/*}"; : > "$MARK"
+    # Frozen first: a RST on a live tailscaled would make it redial before the freeze.
+    if ! timeout 10 systemctl freeze "$UNIT"; then say "freeze failed"; thaw; exit 0; fi
+    for a in $(ip -o addr show dev "$WWAN" scope global 2>/dev/null | awk '{sub("/.*","",$4); print $4}'); do
+      ss -K -t -u src "$a" >/dev/null 2>&1
+    done
+    ;;
+  post)
+    [[ -e $MARK ]] || exit 0
+    systemd-run --no-block --collect --quiet --unit="$WAIT" "$0" thaw-wait || thaw
+    ;;
+  thaw-now) [[ -e $MARK ]] && thaw ;;
+  thaw-wait)
+    trap 'exit 0' TERM    # a new pre keeps the freeze
+    for _ in $(seq 20); do
+      [[ $(nmcli -t -g GENERAL.STATE device show "$IF" 2>/dev/null) == 100* ]] && break
+      sleep 1 & wait $!
+    done
+    thaw
+    ;;
+esac
+exit 0

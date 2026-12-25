@@ -1,0 +1,94 @@
+#!/bin/bash
+# SPDX-License-Identifier: MIT
+# omamobile-caiman-tailscale-sleep and its place in the Wi-Fi sleep hook, with fake systemctl, ss, ip, nmcli, systemd-run, rmmod, modprobe.
+set -euo pipefail
+cd -- "$(dirname -- "${BASH_SOURCE[0]}")/.."
+fail() { printf 'not ok - tailscale-sleep: %s\n' "$1" >&2; exit 1; }
+tmp=$(mktemp -d); trap 'rm -rf "$tmp"' EXIT
+export OMAMOBILE_CAIMAN_ROOT=$tmp/root LOG=$tmp/log STATE=$tmp/state NM=$tmp/nm FAIL_FREEZE=
+r=$tmp/root; mark=$r/run/omamobile/tailscaled-frozen
+script=$PWD/bin/omamobile-caiman-tailscale-sleep; hook=$PWD/vendor/systemd/system-sleep/omamobile-caiman-wifi
+mkdir -p "$tmp/bin" "$r/proc"
+export PATH=$tmp/bin:$PATH
+cat > "$tmp/bin/systemctl" <<'XEOF'
+#!/bin/bash
+echo "systemctl $*" >> "$LOG"
+case $1 in
+  is-active) [[ -e $STATE.active ]] ;;
+  show) cat "$STATE" ;;
+  freeze) [[ -z $FAIL_FREEZE ]] && echo FreezerState=frozen | sed 's/.*=//' > "$STATE" ;;
+  thaw) echo running > "$STATE" ;;
+esac
+XEOF
+cat > "$tmp/bin/ss" <<'XEOF'
+#!/bin/bash
+echo "ss $*" >> "$LOG"
+XEOF
+cat > "$tmp/bin/ip" <<'XEOF'
+#!/bin/bash
+printf '5: rmnet0    inet 10.1.2.3/30 scope global rmnet0\n5: rmnet0    inet6 2001:db8::5/64 scope global rmnet0\n'
+XEOF
+cat > "$tmp/bin/nmcli" <<'XEOF'
+#!/bin/bash
+cat "$NM"
+XEOF
+cat > "$tmp/bin/systemd-run" <<'XEOF'
+#!/bin/bash
+echo "systemd-run $*" >> "$LOG"
+XEOF
+printf '#!/bin/bash\nexit 0\n' > "$tmp/bin/sleep"; cp "$tmp/bin/sleep" "$tmp/bin/logger"
+printf '#!/bin/bash\necho "rmmod $*" >> "$LOG"\n: > "$TEST_PROC"\n' > "$tmp/bin/rmmod"
+printf '#!/bin/bash\necho "modprobe $*" >> "$LOG"\n' > "$tmp/bin/modprobe"
+chmod +x "$tmp/bin/"*
+reset() { : > "$LOG"; rm -f "$mark" "$STATE.active"; echo running > "$STATE"; echo '100 (connected)' > "$NM"; }
+calls() { grep -c "$1" "$LOG" || true; }
+
+reset
+"$script" pre; [[ ! -e $mark && $(calls freeze) == 0 ]] || fail "inactive tailscaled is left alone"
+"$script" post; [[ $(calls systemd-run) == 0 ]] || fail "post without a mark does nothing"
+
+reset; : > "$STATE.active"
+"$script" pre
+[[ -e $mark && $(cat "$STATE") == frozen ]] || fail "pre freezes and marks"
+grep -qx 'ss -K -t -u src 10.1.2.3' "$LOG" && grep -qx 'ss -K -t -u src 2001:db8::5' "$LOG" || fail "pre kills the rmnet0 flows of both families"
+[[ $(grep -n 'systemctl freeze' "$LOG" | head -1 | cut -d: -f1) -lt $(grep -n '^ss ' "$LOG" | head -1 | cut -d: -f1) ]] || fail "freeze comes before the kill"
+
+"$script" post
+grep -q 'systemd-run .*--unit=omamobile-caiman-tailscaled-thaw .* thaw-wait' "$LOG" || fail "post schedules the thaw out of the hook"
+[[ $(cat "$STATE") == frozen ]] || fail "post itself does not thaw"
+"$script" thaw-wait
+[[ $(cat "$STATE") == running && ! -e $mark ]] || fail "thaw-wait thaws and clears the mark once Wi-Fi is connected"
+
+# Wi-Fi never comes back: thaw anyway
+reset; : > "$STATE.active"; echo '30 (disconnected)' > "$NM"
+"$script" pre; "$script" thaw-wait
+[[ $(cat "$STATE") == running && ! -e $mark ]] || fail "thaws after the bound without Wi-Fi"
+
+# A second pre while the thaw is pending keeps the freeze and cancels the wait
+reset; : > "$STATE.active"
+"$script" pre; "$script" post; : > "$LOG"
+"$script" pre
+[[ $(calls 'systemctl freeze') == 0 && $(cat "$STATE") == frozen && -e $mark ]] || fail "a second pre keeps the freeze"
+grep -q 'systemctl stop omamobile-caiman-tailscaled-thaw.service' "$LOG" || fail "a second pre cancels the pending thaw"
+
+# Someone else's freeze is not ours to thaw
+reset; : > "$STATE.active"; echo frozen > "$STATE"
+"$script" pre; "$script" post; [[ ! -e $mark && $(calls 'systemd-run') == 0 ]] || fail "leaves a foreign freeze alone"
+
+# A failed freeze never leaves it frozen
+reset; : > "$STATE.active"; FAIL_FREEZE=1 "$script" pre
+[[ ! -e $mark && $(cat "$STATE") == running && $(calls 'systemctl thaw') == 1 ]] || fail "failed freeze thaws and clears the mark"
+
+# Ordering inside the Wi-Fi hook
+cat > "$tmp/ts" <<'XEOF'
+#!/bin/bash
+echo "ts $1" >> "$LOG"
+XEOF
+chmod +x "$tmp/ts"; export OMAMOBILE_CAIMAN_TAILSCALE_SLEEP=$tmp/ts TEST_PROC=$r/proc/modules
+reset; echo 'brcmfmac 1 0 - Live 0x0' > "$r/proc/modules"
+bash "$hook" pre
+[[ $(grep -o '^ts pre\|^rmmod' "$LOG" | tr '\n' ' ') == "ts pre rmmod " ]] || fail "tailscaled is frozen before brcmfmac goes"
+bash "$hook" post
+[[ $(grep -o '^ts pre\|^rmmod\|^modprobe\|^ts post' "$LOG" | tr '\n' ' ') == "ts pre rmmod modprobe ts post " ]] || fail "tailscaled thaws after brcmfmac is back"
+reset; echo 'brcmfmac 1 0 - Live 0x0' > "$r/proc/modules"; printf '#!/bin/bash\n' > "$tmp/bin/rmmod"
+bash "$hook" pre; grep -qx 'ts thaw-now' "$LOG" || fail "a brcmfmac that stays loaded thaws at once"

@@ -15,6 +15,7 @@ QUIET_UNITS=(avahi-daemon.socket avahi-daemon.service tailscaled.service)
 if [[ -f $QUIET_CONF ]]; then
   mapfile -t QUIET_UNITS < <(sed -e 's/#.*//' -e 's/[[:space:]]//g' -e '/^$/d' "$QUIET_CONF")
 fi
+TS=${OMAMOBILE_CAIMAN_TAILSCALE_SLEEP:-/usr/bin/omamobile-caiman-tailscale-sleep}
 loaded() { grep -q '^brcmfmac ' "$root/proc/modules" 2>/dev/null; }
 # iw fails on a phy that advertises no WoWLAN (a kernel without the host-wake line), so that one unloads
 wowlan_on() {
@@ -39,8 +40,10 @@ case "$1" in
       logger -t omamobile-caiman-wifi "WoWLAN on: Wi-Fi stays up through the sleep"
       exit 0
     fi
+    # Without WoWLAN the link goes away; tailscaled is frozen first (hooks run in parallel, so it can't be a second hook).
+    "$TS" pre
     timeout 20 rmmod brcmfmac_wcc brcmfmac 2>/dev/null
-    loaded && { logger -t omamobile-caiman-wifi "brcmfmac would not unload; sleeping with it"; exit 0; }
+    loaded && { logger -t omamobile-caiman-wifi "brcmfmac would not unload; sleeping with it"; "$TS" thaw-now; exit 0; }
     : > "$MARK"
     ;;
   post)
@@ -49,10 +52,12 @@ case "$1" in
       rm -f "$STOPPED"
       systemctl --no-block start "${units[@]}"
     fi
-    [[ -e $MARK ]] || exit 0
-    rm -f "$MARK"
-    # NetworkManager reconnects on its own once wlp1s0 is back, about 10 s.
-    modprobe brcmfmac || logger -t omamobile-caiman-wifi "brcmfmac failed to load after the sleep"
+    if [[ -e $MARK ]]; then
+      rm -f "$MARK"
+      # NetworkManager reconnects on its own once wlp1s0 is back, about 10 s.
+      modprobe brcmfmac || logger -t omamobile-caiman-wifi "brcmfmac failed to load after the sleep"
+    fi
+    "$TS" post
     ;;
 esac
 exit 0

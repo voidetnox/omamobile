@@ -171,6 +171,9 @@ cy 3000 post; [[ ! -e $r/ran ]] || fail "someone else's alarm opens no window"
 printf 'sleep=0\n' > $r/etc/omamobile/sleep-cycle.conf; : > $r/sys/class/rtc/rtc0/wakealarm
 cy 5000 pre; [[ ! -s $r/sys/class/rtc/rtc0/wakealarm ]] || fail "sleep=0 turns the cycle off"
 pass "the cycle hook wakes hourly, keeps 5 min awake and yields to earlier alarms"
+bash test/tailscale-sleep
+pass "tailscaled is frozen before brcmfmac goes and thawed after Wi-Fi is back"
+[[ -x $tmp/root/usr/bin/omamobile-caiman-tailscale-sleep ]] || fail "the tailscale sleep helper is staged executable"
 bash test/aoc-start
 pass "aoc-start is hang-safe and loads Trusty, the GSA, then the AoC"
 grep -q '^ConditionPathExists=/sys/bus/platform/devices/154b0000.aoc$' "$tmp/root/usr/lib/systemd/system/omamobile-caiman-aoc.service" \

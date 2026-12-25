@@ -286,6 +286,9 @@ tegu's C2 never woke from s2idle.
   - C2 off for the sleep (the `cpuidle` hook in device-caiman 0.0.5);
   - brcmfmac unloaded across the sleep (0.0.6): it stays loaded and its
     firmware queries time out after the resume, as on tegu;
+  - tailscaled frozen (cgroup freezer) across the sleep (0.0.10), by the same hook before brcmfmac goes:
+    otherwise it redials control and the DERP servers over rmnet0 while Wi-Fi is down, and the modem's
+    incoming packets cut a 60 s sleep to 3-7 s (about 6400 packets per series);
   - no VT switch at suspend on zumapro gs-decon (`vt_switch_fbdev_only`, now
     gs101 only, set for zumapro too). Without it the kernel switches to VT 63
     and hangs on some cycles.
