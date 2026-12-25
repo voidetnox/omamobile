@@ -19,6 +19,8 @@ install -Dm644 share/apn-overrides.conf "$d/usr/share/omamobile/modem-sit/apn-ov
 install -Dm644 share/gsma-ci.pem "$d/usr/share/omamobile/modem-sit/gsma-ci.pem"
 for f in systemd/*.service; do install -Dm644 "$f" "$d/usr/lib/systemd/system/${f#systemd/}"; done
 install -Dm755 systemd/system-sleep/omamobile-modem-sit "$d/usr/lib/systemd/system-sleep/omamobile-modem-sit"
+# omamobile-doze: the service is staged, not enabled; its sleep hook does nothing unless the service runs
+install -Dm755 systemd/system-sleep/omamobile-doze "$d/usr/lib/systemd/system-sleep/omamobile-doze"
 install -Dm644 networkmanager/90-omamobile-rmnet.conf "$d/usr/lib/NetworkManager/conf.d/90-omamobile-rmnet.conf"
 install -Dm644 etc/omamobile/modem-sit.conf "$d/etc/omamobile/modem-sit.conf"
 install -Dm644 LICENSE "$d/usr/share/licenses/omamobile-modem-sit/LICENSE"

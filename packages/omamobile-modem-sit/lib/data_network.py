@@ -26,6 +26,10 @@ offline with Wi-Fi up. That ping is sent only while cellular is the sole way
 out and the screen is on: behind Wi-Fi, or with the panel off, nothing of ours
 goes over rmnet and the modem's wakes of the AP are all that is left.
 
+omamobile-doze can hold the route away too (the data-doze gate file, only
+with the screen off): the bearer stays up for calls and SMS, and the route
+returns when the gate goes at the next Doze window.
+
 Around a system sleep the default route is taken away (SleepHold): at
 logind's announcement NetworkManager takes Wi-Fi down, and a route through
 the bearer would carry everything that had been talking over Wi-Fi, bring
@@ -102,6 +106,13 @@ def screen_off():
         except OSError:
             pass
     return any(states) or bool(dpms and all(dpms))
+
+
+def dozing(off=None):
+    """omamobile-doze holds data off: its gate file exists and the screen is
+    off. With the screen on the gate is ignored, so a stuck or dead Doze can
+    never keep a phone someone is using offline."""
+    return (paths.RUN / 'data-doze').exists() and (screen_off() if off is None else off)
 
 
 def probe_due(others, off):
@@ -478,10 +489,14 @@ def main():
             routes = json.loads(run('ip', '-j', 'route', 'show', 'default'))
             routed = any(r.get('dev') == dev for r in routes)
             others = [r for r in routes if r.get('dev') != dev]
-            if roaming_blocked():
+            blocked = 'roaming' if roaming_blocked() else 'Doze' if dozing() else None
+            if blocked:
                 if routed:
+                    if blocked == 'Doze':
+                        kill_flows(address)     # while the route still carries the RST
                     run('ip', 'route', 'del', 'default', 'dev', dev, 'metric', '700')
-                    print('Roaming with data roaming off; the cellular default route is removed', flush=True)
+                    print('Roaming with data roaming off; the cellular default route is removed' if blocked == 'roaming'
+                          else 'Doze holds cellular data off; the default route is removed', flush=True)
                 resolver.update(False, dns)
                 hold.cancel()
                 last = None

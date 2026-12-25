@@ -23,7 +23,7 @@ CONFIG = Path(os.environ.get('OMAMOBILE_SIT_CONFIG', '/etc/omamobile/modem-sit.c
 # a value set in CONFIG wins): the settings that hold only on that phone,
 # such as the call audio route its owner has verified ([audio] card = auto
 # from omamobile-device-cheetah). Without one, DEFAULTS hold. Only their
-# [audio] section and [control] follow_screen are read: omamobile-mmd and the
+# [audio] and [doze] sections and [control] follow_screen are read: omamobile-mmd and the
 # shell read [network] and [data] from CONFIG themselves and would never see
 # a device default there, and [control] group says who may use the socket,
 # which stays the owner's. follow_screen = yes is the 7 Pro's default since
@@ -48,6 +48,14 @@ DEFAULTS = {
     'data': {'route': 'yes', 'metric': '700', 'roaming': 'yes'},
     'control': {'group': 'wheel', 'follow_screen': 'no'},
     'audio': {'card': 'none', 'mic_boost_db': '6', 'earpiece': 'yes'},
+    # omamobile-doze (lib/doze.py); every key is documented in modem-sit.conf.
+    'doze': {'enabled': 'yes', 'idle_after': '30', 'ladder': '15:8*3 30:8*2 60:8 120:8 900:60 1800:60',
+             'window': '8', 'min_sleep': '5', 'traffic_bytes': '65536', 'activity_window': '20',
+             'interfaces': 'rmnet* wlp*', 'rtc': 'rtc0', 'ap_active': '', 'active_cmd': '', 'doze_cmd': '',
+             'hold_ports': '22', 'hold_processes': 'rsync aria2c wget curl pacman', 'hold_units': '',
+             'hold_files': '/home/*/.local/state/omarchy/indicators/stay-awake',
+             'hold_inhibitors': 'yes', 'hold_audio': 'yes', 'hold_rate_kbps': '200', 'hold_rate_secs': '5',
+             'hold_every': '10'},
 }
 
 
@@ -66,6 +74,8 @@ def config(path=None):
             continue
         if device.has_section('audio'):
             parser.read_dict({'audio': dict(device['audio'])})
+        if device.has_section('doze'):
+            parser.read_dict({'doze': dict(device['doze'])})
         if device.has_option('control', 'follow_screen'):
             parser.read_dict({'control': {'follow_screen': device['control']['follow_screen']}})
     parser.read(path or CONFIG)

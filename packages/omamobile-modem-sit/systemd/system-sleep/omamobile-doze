@@ -1,0 +1,13 @@
+#!/usr/bin/env python3
+# SPDX-License-Identifier: MIT
+# systemd-sleep hook: pre arms the RTC for omamobile-doze's next window, post logs the wake and opens the window
+# when the alarm woke the phone. Inert unless the omamobile-doze service is running; never fails a sleep.
+import subprocess
+import sys
+
+if len(sys.argv) > 1 and sys.argv[1] in ('pre', 'post'):
+    try:
+        subprocess.run(['/usr/bin/omamobile-doze', sys.argv[1]], timeout=20, check=False)
+    except (OSError, subprocess.SubprocessError):
+        pass
+sys.exit(0)

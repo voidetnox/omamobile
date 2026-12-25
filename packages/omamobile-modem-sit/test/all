@@ -37,10 +37,13 @@ for f in usr/bin/omamobile-sitd usr/bin/omamobile-sit usr/bin/omamobile-sit-data
          usr/share/omamobile/modem-sit/apn-overrides.conf \
          usr/share/omamobile/modem-sit/gsma-ci.pem \
          usr/share/licenses/omamobile-modem-sit/LICENSE \
-         usr/lib/systemd/system-sleep/omamobile-modem-sit; do
+         usr/lib/systemd/system-sleep/omamobile-modem-sit usr/bin/omamobile-doze usr/lib/omamobile-sit/doze.py \
+         usr/lib/systemd/system/omamobile-doze.service usr/lib/systemd/system-sleep/omamobile-doze; do
   [[ -e $stage/$f ]] || fail "staged $f"
 done
 [[ -x $stage/usr/lib/systemd/system-sleep/omamobile-modem-sit ]] || fail "the sleep hook is executable"
+[[ -x $stage/usr/lib/systemd/system-sleep/omamobile-doze ]] || fail "the Doze sleep hook is executable"
+[[ -z $(find "$stage" -name 'omamobile-doze.service' -path '*.wants/*') ]] || fail "Doze is staged, never enabled"
 r=$stage/usr/share/polkit-1/rules.d/50-omamobile-sit-data.rules
 grep -cF 'action.lookup("unit") == "omamobile-sit-data.service"' "$r" >/dev/null &&
   grep -cF 'subject.local && subject.active && subject.isInGroup("wheel")' "$r" >/dev/null &&
@@ -87,6 +90,7 @@ pass "sleep hook: screen off before a sleep (follow_screen only), never blocking
 # the installed launchers find the installed library
 python3 "$stage/usr/bin/omamobile-sitd" --help >/dev/null || fail "the staged daemon imports its library"
 python3 "$stage/usr/bin/omamobile-sit" --help >/dev/null || fail "the staged CLI runs"
+rc=0; python3 "$stage/usr/bin/omamobile-doze" status >/dev/null 2>&1 || rc=$?; ((rc <= 1)) || fail "the staged Doze command imports its library"
 python3 "$stage/usr/bin/omamobile-esim" --help >/dev/null || fail "the staged eSIM command imports its library"
 python3 -c 'import configparser,sys; configparser.ConfigParser(interpolation=None).read(sys.argv[1])' \
   etc/omamobile/modem-sit.conf || fail "the config parses"
@@ -94,7 +98,7 @@ python3 -c 'import configparser,sys; configparser.ConfigParser(interpolation=Non
 # host's own units, and a warning about one of those (they begin with the host's
 # unit path) failed the nightly publish on the build host on 2026-11-18.
 if command -v systemd-analyze >/dev/null; then
-  for u in omamobile-sitd omamobile-sit-data; do
+  for u in omamobile-sitd omamobile-sit-data omamobile-doze; do
     systemd-analyze verify --man=no "$stage/usr/lib/systemd/system/$u.service" 2>&1 |
       grep -v -e '^/usr/lib/systemd/' -e '^/lib/systemd/' -e '^/etc/systemd/' -e '^/run/systemd/' -e 'not executable' -e 'No such file' -e 'omamobile-modem.service' -e 'omamobile-audio.service' \
         -e 'omamobile-sitd.service' -e '^$' && fail "$u verify" || true

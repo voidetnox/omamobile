@@ -1,0 +1,25 @@
+# SPDX-License-Identifier: MIT
+# Network Doze (lib/doze.py): not enabled by the package. "systemctl enable --now omamobile-doze" turns it on,
+# "systemctl disable --now omamobile-doze" (or [doze] enabled = no) off; either puts data, the AP gate and the RTC alarm back.
+[Unit]
+Description=Omamobile network Doze (cellular data windows while the screen is off)
+After=omamobile-sitd.service
+
+[Service]
+ExecStart=/usr/bin/omamobile-doze run
+ExecStopPost=/usr/bin/omamobile-doze release
+Restart=on-failure
+RestartSec=5
+# State and window-until are read by the sleep hook and omamobile-sleepd (a user): world-readable, gone with the service.
+RuntimeDirectory=omamobile-doze
+RuntimeDirectoryMode=0755
+StateDirectory=omamobile-doze
+ProtectSystem=full
+ProtectHome=read-only
+PrivateTmp=yes
+NoNewPrivileges=yes
+RestrictAddressFamilies=AF_UNIX
+SystemCallArchitectures=native
+
+[Install]
+WantedBy=multi-user.target

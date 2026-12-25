@@ -21,6 +21,11 @@ os.environ.update({
     'OMAMOBILE_SIT_BOOT': 'none',
     'OMAMOBILE_SIT_BACKLIGHT': os.path.join(TMP, 'backlight'),  # never the host's panel
     'OMAMOBILE_SIT_DRM': os.path.join(TMP, 'drm'),
+    'OMAMOBILE_DOZE_RUN': os.path.join(TMP, 'doze-run'),
+    'OMAMOBILE_DOZE_STATE': os.path.join(TMP, 'doze-state'),
+    'OMAMOBILE_DOZE_SYSFS': os.path.join(TMP, 'sys'),
+    'OMAMOBILE_DOZE_PROCFS': os.path.join(TMP, 'proc'),
+    'OMAMOBILE_DOZE_USERS': os.path.join(TMP, 'users'),
 })
 os.makedirs(os.path.join(TMP, 'run'), mode=0o700)
 if LIB not in sys.path:
