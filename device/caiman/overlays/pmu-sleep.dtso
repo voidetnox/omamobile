@@ -1,0 +1,12 @@
+// SPDX-License-Identifier: GPL-2.0-only
+/dts-v1/;
+/plugin/;
+
+/*
+ * Pixel 9 Pro bring-up only: map the PMU interrupt generation block so the
+ * zuma system sleep sequence can arm. It stays off until exynos_pmu.deep_sleep=1.
+ */
+
+&pmu_intr_gen {
+	status = "okay";
+};
