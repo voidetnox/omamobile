@@ -3,23 +3,15 @@
 /plugin/;
 
 /*
- * Pixel 9 Pro bring-up only: the MAX77779 fuel gauge (0x36) and charger
- * (0x69) on hsi2c6, as tegu's nodes (same chip, same bus). Neither driver
- * takes an interrupt or charge limits: the gauge is polled and read-only, the
- * charger keeps its OTP current and voltage and only reports them. The
- * gauge's firmware model is retained (no maxim,fg-model). The TCPC at 0x25
- * stays disabled.
+ * Pixel 9 Pro bring-up only: turn on the MAX77779 fuel gauge and charger
+ * that the board file describes disabled (the kernel since 0cd37c849 carries
+ * the nodes; this overlay no longer adds them). The TCPC stays disabled.
  */
-&hsi2c6 {
-	fuel_gauge: fuel-gauge@36 {
-		compatible = "maxim,max77779-fg";
-		reg = <0x36>;
-		shunt-resistor-micro-ohms = <2000>;
-		power-supplies = <&charger>;
-	};
 
-	charger: charger@69 {
-		compatible = "maxim,max77779-charger";
-		reg = <0x69>;
-	};
+&fuel_gauge {
+	status = "okay";
+};
+
+&charger {
+	status = "okay";
 };

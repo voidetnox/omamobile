@@ -3,14 +3,16 @@
 /plugin/;
 
 /*
- * Pixel 9 Pro bring-up only: the CM4 panel's backlight. DSIM0 and the panel
- * are enabled so panel-google-cm4 can bind through gs-dsim-cmd; it sends
- * nothing until its brightness is written, and only with
- * gs_dsim_cmd.allow_tx=1. DECON0's output port is left unlinked, so
- * gs-decon never waits for the panel driver. The panel's properties are
- * repeated so the overlay also works on a DTB built before the board
- * described the node.
+ * Pixel 9 Pro panel brightness: DSIM0 and the CM4 panel are enabled so
+ * panel-google-cm4 can bind through gs-dsim-cmd; it sends nothing until its
+ * brightness is written, and only with gs_dsim_cmd.allow_tx=1. The board
+ * leaves DECON0 disabled, as it has no output without DSIM0; its output port
+ * is left unlinked, so gs-decon never waits for the panel driver.
  */
+&decon0 {
+	status = "okay";
+};
+
 &dsi0 {
 	status = "okay";
 
