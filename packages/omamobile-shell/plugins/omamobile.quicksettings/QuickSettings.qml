@@ -264,7 +264,7 @@ Item {
   // (related settings) come with openDetails().
   readonly property var backends: ({
     "wifi": wifi, "bluetooth": bluetooth, "mobile-data": mobileData, "airplane": airplane,
-    "hotspot": hotspot, "dnd": dnd, "torch": torch, "rotation-lock": rotationLock,
+    "hotspot": hotspot, "usb-tether": usbTether, "dnd": dnd, "torch": torch, "rotation-lock": rotationLock,
     "location": location, "nfc": nfc, "battery-saver": batterySaver, "dark-theme": darkTheme,
     "night-light": nightLight, "stay-awake": stayAwake, "auto-brightness": autoBrightness, "mic": mic, "screenshot": screenshot,
     "screen-record": screenRecord, "fingerprint": fingerprint, "keyboard": keyboard,
@@ -516,6 +516,18 @@ Item {
     readonly property string icon: "󰌵"
     readonly property string status: !available ? "No hyprsunset" : enabled ? "On" : "Off"
     function toggle() { if (available) root.runTileAction("night-light", !enabled) }
+  }
+
+  // USB tethering (omamobile-usb-net): the host on the USB cable gets the
+  // phone's Wi-Fi or mobile data, by DHCP, with the phone as its router.
+  // "No USB host" while the gadget link is down.
+  QtObject {
+    id: usbTether
+    readonly property bool available: root.probedHas("usbtether")
+    readonly property bool enabled: available && root.probedOn("usb-tether", "usbtether")
+    readonly property string icon: "󰕓"
+    readonly property string status: !available ? "No USB host" : enabled ? "Sharing" : "Off"
+    function toggle() { if (available) root.runTileAction("usb-tether", !enabled) }
   }
 
   // Stay awake: Omarchy's idle indicator, which keeps the screen on and

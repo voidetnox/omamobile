@@ -9,6 +9,8 @@
 #   airplane      on when every Wi-Fi, Bluetooth and WWAN rfkill switch is
 #                 soft-blocked (none without such a switch)
 #   hotspot       on while NetworkManager's "Hotspot" connection is up
+#   usbtether     on while the USB host gets the phone's uplink; none without
+#                 the USB gadget link or omamobile-usb-net.service
 #   powerprofile  power-profiles-daemon's active profile
 #   theme_mode    light or dark, as Omarchy resolves the current theme
 #   theme_name    the current theme's directory name
@@ -56,6 +58,14 @@ if have nmcli; then
   fi
 else
   echo "hotspot=none"
+fi
+
+# usbtether
+if have omamobile-usb-net; then
+  s=$(t omamobile-usb-net status)
+  case $s in tether=*) echo "usbtether=${s#tether=}" ;; *) echo "usbtether=none" ;; esac
+else
+  echo "usbtether=none"
 fi
 
 # powerprofile

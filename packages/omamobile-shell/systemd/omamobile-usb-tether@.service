@@ -1,0 +1,8 @@
+# SPDX-License-Identifier: MIT
+[Unit]
+Description=USB tethering %i
+After=omamobile-usb-net.service
+
+[Service]
+Type=oneshot
+ExecStart=/usr/bin/omamobile-usb-net tether %i

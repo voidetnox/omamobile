@@ -39,6 +39,11 @@ case $tile in
       exec nmcli connection down Hotspot
     fi
     ;;
+  usb-tether)
+    # Root work (DHCP, NAT, the gadget re-attach) in a unit the polkit rule
+    # lets the active user start.
+    exec systemctl start "omamobile-usb-tether@$want.service"
+    ;;
   battery-saver)
     # Through Omarchy's setter, which remembers the choice for AC or battery.
     if [ "$want" = on ]; then

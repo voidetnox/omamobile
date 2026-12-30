@@ -38,6 +38,8 @@ stub hyprsunset 'exit 0'
 stub omarchy-toggle-idle 'echo "idle $*" >>'"$log"
 stub omarchy-powerprofiles-set 'echo "powerprofiles $*" >>'"$log"
 stub omamobile-sit 'echo "sit $*" >>'"$log"
+stub systemctl '[ "$1" = is-active ] && exit 3; echo "systemctl $*" >>'"$log"
+stub omamobile-usb-net 'echo tether=off'
 stub pgrep 'exit 1'
 
 run() { env -i HOME="$tmp/home" XDG_RUNTIME_DIR="$tmp/run" PATH="$fake:$basic" sh "$@"; }
@@ -48,7 +50,7 @@ echo tokyo-night >"$tmp/home/.local/state/omarchy/current/theme.name"
 echo '{"enabled":false,"temperature":6500}' >"$tmp/state/night"
 
 out=$(run "$dir/tile-state.sh")
-for line in airplane=off hotspot=off powerprofile=balanced theme_mode=dark theme_name=tokyo-night \
+for line in airplane=off hotspot=off usbtether=off powerprofile=balanced theme_mode=dark theme_name=tokyo-night \
             nightlight=off stayawake=off record=none data=none dictation=none; do
   grep -cx "$line" <<<"$out" >/dev/null || fail "tile-state.sh prints $line (got: $(tr '\n' ' ' <<<"$out"))"
 done
@@ -86,11 +88,12 @@ run "$dir/tile-action.sh" battery-saver on
 run "$dir/tile-action.sh" stay-awake off
 run "$dir/tile-action.sh" mobile-data on
 run "$dir/tile-action.sh" hotspot on
+run "$dir/tile-action.sh" usb-tether on
 for line in "powerprofiles autodetect power-saver" "idle allow-idle" "sit data on" \
-            "nmcli device wifi hotspot con-name Hotspot"; do
+            "nmcli device wifi hotspot con-name Hotspot" "systemctl start omamobile-usb-tether@on.service"; do
   grep -cxF "$line" "$log" >/dev/null || fail "tile-action.sh runs: $line"
 done
-pass "tile-action.sh drives battery saver, stay awake, mobile data and hotspot"
+pass "tile-action.sh drives battery saver, stay awake, mobile data, hotspot and USB tethering"
 
 if run "$dir/tile-action.sh" wifi on 2>/dev/null; then fail "unknown tiles are refused"; fi
 if run "$dir/tile-action.sh" airplane maybe 2>/dev/null; then fail "only on and off are accepted"; fi

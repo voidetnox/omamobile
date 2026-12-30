@@ -32,6 +32,11 @@ done < <(find squeekboard/keyboards -type f -name '*.yaml' -print0)
 # ~/.config/omarchy/hooks/ (the keyboard's theme-set hook)
 install -Dm755 hooks/theme-set-keyboard "$destination/usr/share/omamobile/shell/hooks/theme-set-keyboard"
 install -Dm644 systemd/omamobile-nfc-open.service "$destination/usr/lib/systemd/system/omamobile-nfc-open.service"
+# DHCP on the USB gadget link from boot, and the tethering tile's units
+install -Dm644 systemd/omamobile-usb-net.service "$destination/usr/lib/systemd/system/omamobile-usb-net.service"
+install -Dm644 systemd/omamobile-usb-tether@.service "$destination/usr/lib/systemd/system/omamobile-usb-tether@.service"
+install -d "$destination/usr/lib/systemd/system/sys-subsystem-net-devices-usb0.device.wants"
+ln -sfn ../omamobile-usb-net.service "$destination/usr/lib/systemd/system/sys-subsystem-net-devices-usb0.device.wants/omamobile-usb-net.service"
 install -Dm644 systemd/user/omarchy-fcitx5-omamobile.conf "$destination/usr/lib/systemd/user/omarchy-fcitx5.service.d/omamobile.conf"
 # squeekboard's user unit runs the keyboard the owner chose (omamobile-osk)
 install -Dm644 systemd/user/mobi.phosh.OSK-omamobile.conf "$destination/usr/lib/systemd/user/mobi.phosh.OSK.service.d/omamobile.conf"
@@ -71,6 +76,7 @@ ln -sfn ../omamobile-weather.timer "$destination/usr/lib/systemd/user/graphical-
 install -Dm644 systemd/user/xdg-desktop-portal-gnome-omamobile.conf \
   "$destination/usr/lib/systemd/user/xdg-desktop-portal-gnome.service.d/omamobile.conf"
 install -Dm644 polkit/49-omamobile-admin-self.rules "$destination/usr/share/polkit-1/rules.d/49-omamobile-admin-self.rules"
+install -Dm644 polkit/50-omamobile-usb-tether.rules "$destination/usr/share/polkit-1/rules.d/50-omamobile-usb-tether.rules"
 install -Dm644 applications/omamobile-agent.desktop "$destination/usr/share/applications/omamobile-agent.desktop"
 install -Dm644 applications/omamobile-open-intent.desktop "$destination/usr/share/applications/omamobile-open-intent.desktop"
 install -Dm644 applications/omamobile-update.desktop "$destination/usr/share/applications/omamobile-update.desktop"

@@ -1,0 +1,13 @@
+# SPDX-License-Identifier: MIT
+[Unit]
+Description=DHCP for the host on the USB gadget link (and USB tethering)
+BindsTo=sys-subsystem-net-devices-usb0.device
+After=sys-subsystem-net-devices-usb0.device ufw.service
+
+[Service]
+ExecStart=/usr/bin/omamobile-usb-net serve
+Restart=on-failure
+RestartSec=5
+
+[Install]
+WantedBy=sys-subsystem-net-devices-usb0.device

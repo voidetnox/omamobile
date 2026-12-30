@@ -1,0 +1,107 @@
+#!/bin/bash
+# SPDX-License-Identifier: MIT
+# omamobile-usb-net: addresses for whatever is plugged into the phone's USB
+# gadget link (usb0), and USB tethering on top.
+#
+#   omamobile-usb-net serve        run DHCP on usb0 in the foreground
+#                                  (omamobile-usb-net.service)
+#   omamobile-usb-net tether on|off
+#                                  hand the phone's own uplink (Wi-Fi or
+#                                  mobile data) to the USB host, or stop
+#   omamobile-usb-net status       tether=on|off|none
+#
+# The host gets 192.168.142.x by DHCP (172.16.42.1, the address the
+# installer and tools/phone-ssh use, stays on usb0 too; some hosts route
+# 172.16/12 into a VPN). Untethered, the lease names no router and no DNS,
+# so the host keeps its own internet and only reaches the phone. Tethered,
+# the phone is the router and DNS forwarder and NATs the host's traffic;
+# the gadget is re-attached so the host asks for a new lease at once.
+set -euo pipefail
+root=${OMAMOBILE_USB_NET_ROOT:-}
+IF=${OMAMOBILE_USB_NET_IF:-usb0}
+NET=192.168.142 ADDR=192.168.142.1/24
+MODE=$root/run/omamobile/usb-tether
+say() { echo "omamobile-usb-net: $*" >&2; }
+die() { say "$*"; exit 1; }
+tethered() { [[ $(cat "$MODE" 2>/dev/null) == on ]]; }
+
+ufw_rules() {  # add|delete input|route: the input rules the link needs, and with tethering the route rule
+  local verb=() r
+  command -v ufw >/dev/null || return 0
+  [[ $1 == delete ]] && verb=(delete)
+  if [[ $2 == input ]]; then
+    for r in "67 proto udp" "53 proto udp" "53 proto tcp"; do
+      ufw "${verb[@]}" allow in on "$IF" to any port $r >/dev/null 2>&1 || true
+    done
+  else
+    ufw route "${verb[@]}" allow in on "$IF" >/dev/null 2>&1 || true
+  fi
+}
+
+nat() {  # on|off
+  nft delete table inet omamobile_usb_tether 2>/dev/null || true
+  [[ $1 == on ]] || return 0
+  sysctl -qw net.ipv4.ip_forward=1
+  nft -f - <<EOF
+table inet omamobile_usb_tether {
+  chain postrouting {
+    type nat hook postrouting priority srcnat; policy accept;
+    ip saddr $NET.0/24 oifname != "$IF" masquerade
+  }
+}
+EOF
+}
+
+reattach() {  # the host sees a replug and takes a new lease
+  local g u
+  for g in "$root"/sys/kernel/config/usb_gadget/*; do
+    [[ -s $g/UDC ]] || continue
+    u=$(cat "$g/UDC")
+    echo "" > "$g/UDC"; sleep 1; echo "$u" > "$g/UDC"
+    return 0
+  done
+}
+
+case ${1:-} in
+  serve)
+    ip link show "$IF" >/dev/null 2>&1 || die "no $IF"
+    # the gadget's re-attach can make usb0 anew, without the installer's address
+    ip addr replace "$ADDR" dev "$IF"
+    ip addr replace 172.16.42.1/24 dev "$IF"
+    ip link set "$IF" up
+    ufw_rules add input
+    mkdir -p "${MODE%/*}"
+    if tethered; then
+      nat on
+      opts=(--dhcp-option=option:router,$NET.1 --dhcp-option=option:dns-server,$NET.1 --listen-address=$NET.1)
+    else
+      # a tether left on at shutdown: its route rules outlive the boot, the NAT doesn't
+      ufw_rules delete route
+      nat off
+      opts=(--port=0 --dhcp-option=option:router --dhcp-option=option:dns-server)
+    fi
+    exec dnsmasq --keep-in-foreground --conf-file=/dev/null --user=dnsmasq --pid-file= \
+      --interface="$IF" --bind-dynamic --except-interface=lo \
+      --dhcp-range=$NET.10,$NET.99,255.255.255.0,1h --dhcp-authoritative --dhcp-rapid-commit \
+      --dhcp-leasefile=/run/omamobile/usb-net.leases "${opts[@]}"
+    ;;
+  tether)
+    want=${2:-}
+    [[ $want == on || $want == off ]] || die "usage: omamobile-usb-net tether on|off"
+    ip link show "$IF" >/dev/null 2>&1 || die "no $IF: the USB gadget is down"
+    mkdir -p "${MODE%/*}"
+    echo "$want" > "$MODE"
+    if [[ $want == on ]]; then ufw_rules add route; else ufw_rules delete route; fi
+    systemctl restart omamobile-usb-net.service
+    reattach
+    say "USB tethering $want"
+    ;;
+  status)
+    if ! ip link show "$IF" >/dev/null 2>&1 || ! systemctl is-active -q omamobile-usb-net.service; then
+      echo tether=none
+    elif tethered; then echo tether=on
+    else echo tether=off
+    fi
+    ;;
+  *) die "usage: omamobile-usb-net serve | tether on|off | status" ;;
+esac
