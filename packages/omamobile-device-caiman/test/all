@@ -155,6 +155,22 @@ r=$tmp/mif; mkdir -p $r/etc/omamobile; : > $r/etc/omamobile/caiman-mif-keep-acro
 OMAMOBILE_CAIMAN_ROOT=$r bash "$mif" pre && [[ ! -e $r/run/omamobile/mif-capped-for-sleep ]] || fail "the MIF hook honours its opt-out"
 OMAMOBILE_CAIMAN_ROOT=$r bash "$mif" post || fail "MIF post without a mark is a no-op"
 pass "the MIF sleep hook has an opt-out and a no-op post"
+cyc=$tmp/root/usr/lib/systemd/system-sleep/omamobile-caiman-cycle
+[[ -x $cyc ]] || fail "the cycle sleep hook is staged executable"
+r=$tmp/cycle; mkdir -p $r/sys/class/rtc/rtc0 $r/etc/omamobile $r/bin; : > $r/sys/class/rtc/rtc0/wakealarm
+printf '#!/bin/sh\necho "$@" > %s/ran\n' "$r" > $r/bin/run; chmod +x $r/bin/run
+cy() { OMAMOBILE_CAIMAN_ROOT=$r OMAMOBILE_CAIMAN_RUN=$r/bin/run OMAMOBILE_CAIMAN_NOW=$1 bash "$cyc" "$2"; }
+cy 1000 pre; [[ $(cat $r/sys/class/rtc/rtc0/wakealarm) == 4600 ]] || fail "pre sets the RTC an hour out"
+cy 2000 post; [[ ! -e $r/ran ]] || fail "an early wake opens no window"
+cy 2100 pre; [[ $(cat $r/sys/class/rtc/rtc0/wakealarm) == 4600 ]] || fail "an early wake keeps the hourly schedule"
+cy 4600 post; grep -q 'sleep 300' $r/ran || fail "the hourly wake holds the phone awake 300 s"
+cy 4900 pre; [[ $(cat $r/sys/class/rtc/rtc0/wakealarm) == 8200 ]] || fail "the next hour counts from the hourly wake"
+echo 3000 > $r/sys/class/rtc/rtc0/wakealarm; rm -f $r/ran
+cy 2950 pre; [[ $(cat $r/sys/class/rtc/rtc0/wakealarm) == 3000 ]] || fail "an earlier alarm wins"
+cy 3000 post; [[ ! -e $r/ran ]] || fail "someone else's alarm opens no window"
+printf 'sleep=0\n' > $r/etc/omamobile/sleep-cycle.conf; : > $r/sys/class/rtc/rtc0/wakealarm
+cy 5000 pre; [[ ! -s $r/sys/class/rtc/rtc0/wakealarm ]] || fail "sleep=0 turns the cycle off"
+pass "the cycle hook wakes hourly, keeps 5 min awake and yields to earlier alarms"
 bash test/aoc-start
 pass "aoc-start is hang-safe and loads Trusty, the GSA, then the AoC"
 grep -q '^ConditionPathExists=/sys/bus/platform/devices/154b0000.aoc$' "$tmp/root/usr/lib/systemd/system/omamobile-caiman-aoc.service" \

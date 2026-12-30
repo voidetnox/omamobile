@@ -1,0 +1,50 @@
+#!/bin/bash
+# SPDX-License-Identifier: MIT
+# systemd-sleep hook: a sleep ends at least once every sleep= seconds (3600) on the RTC, and that wake keeps
+# the phone up for awake= seconds (300) behind a sleep inhibitor, so what runs only awake (tailscaled, mail,
+# sync) gets a window. /etc/omamobile/sleep-cycle.conf sets both; sleep=0 turns the cycle off.
+# An earlier alarm already set (an alarm clock, rtcwake) wins. Other wakes keep the hourly schedule.
+root=${OMAMOBILE_CAIMAN_ROOT:-}
+run=${OMAMOBILE_CAIMAN_RUN:-systemd-run}
+conf=$root/etc/omamobile/sleep-cycle.conf
+rtc=$root/sys/class/rtc/rtc0/wakealarm
+next=$root/run/omamobile/cycle-next
+ours=$root/run/omamobile/cycle-alarm
+sleep_s=3600 awake_s=300
+if [[ -f $conf ]]; then
+  while IFS='=' read -r k v; do
+    v=${v//[[:space:]]/}
+    [[ $v =~ ^[0-9]+$ ]] || continue
+    case ${k//[[:space:]]/} in sleep) sleep_s=$v ;; awake) awake_s=$v ;; esac
+  done < "$conf"
+fi
+now=${OMAMOBILE_CAIMAN_NOW:-$(date +%s)}
+mkdir -p "${next%/*}"
+case "$1" in
+  pre)
+    rm -f "$ours"
+    ((sleep_s > 0)) || exit 0
+    due=$(cat "$next" 2>/dev/null)
+    [[ $due =~ ^[0-9]+$ ]] && ((due > now)) || { due=$((now + sleep_s)); echo "$due" > "$next"; }
+    cur=$(cat "$rtc" 2>/dev/null)
+    if [[ $cur =~ ^[0-9]+$ ]] && ((cur > now && cur <= due)); then
+      ((cur == due)) && echo "$due" > "$ours"
+      exit 0
+    fi
+    echo 0 > "$rtc" && echo "$due" > "$rtc" && echo "$due" > "$ours"
+    ;;
+  post)
+    [[ -f $ours ]] || exit 0
+    due=$(<"$ours")
+    rm -f "$ours"
+    # Woken early by something else: the alarm stays, the next sleep keeps aiming at it.
+    ((now >= due - 5)) || exit 0
+    echo $((now + sleep_s)) > "$next"
+    ((awake_s > 0)) || exit 0
+    "$run" --no-block --collect --unit=omamobile-caiman-awake-window \
+      systemd-inhibit --what=sleep --mode=block --who=omamobile-caiman-cycle --why="awake window after the hourly wake" \
+      sleep "$awake_s" >/dev/null 2>&1
+    logger -t omamobile-caiman-cycle "hourly wake: awake for ${awake_s}s, next at $(date -d @$((now + sleep_s)) +%T 2>/dev/null)"
+    ;;
+esac
+exit 0
