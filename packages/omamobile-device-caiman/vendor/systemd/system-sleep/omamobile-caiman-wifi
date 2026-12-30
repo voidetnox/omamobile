@@ -7,7 +7,14 @@
 root=${OMAMOBILE_CAIMAN_ROOT:-}
 iw=${OMAMOBILE_CAIMAN_IW:-iw}
 MARK=$root/run/omamobile/wifi-unloaded-for-sleep
-AVAHI_MARK=$root/run/omamobile/avahi-stopped-for-sleep
+STOPPED=$root/run/omamobile/stopped-for-sleep
+# Units stopped for a Wi-Fi sleep, one per line in sleep-quiet.conf; their traffic would wake the phone
+# every few seconds (avahi's mDNS answers, tailscaled's DERP keepalives and re-STUN). The LAN still wakes it.
+QUIET_CONF=$root/etc/omamobile/sleep-quiet.conf
+QUIET_UNITS=(avahi-daemon.socket avahi-daemon.service tailscaled.service)
+if [[ -f $QUIET_CONF ]]; then
+  mapfile -t QUIET_UNITS < <(sed -e 's/#.*//' -e 's/[[:space:]]//g' -e '/^$/d' "$QUIET_CONF")
+fi
 loaded() { grep -q '^brcmfmac ' "$root/proc/modules" 2>/dev/null; }
 # iw fails on a phy that advertises no WoWLAN (a kernel without the host-wake line), so that one unloads
 wowlan_on() {
@@ -21,12 +28,13 @@ wowlan_on() {
 mkdir -p "${MARK%/*}"
 case "$1" in
   pre)
-    rm -f "$MARK" "$AVAHI_MARK"
+    rm -f "$MARK" "$STOPPED"
     loaded || exit 0
     if wowlan_on; then
-      # avahi's queries draw unicast mDNS answers, which wake the phone every few seconds
-      if [[ -z $root ]] && systemctl is-active -q avahi-daemon.service; then
-        timeout 10 systemctl stop avahi-daemon.socket avahi-daemon.service && : > "$AVAHI_MARK"
+      if [[ -z $root ]]; then
+        for u in "${QUIET_UNITS[@]}"; do
+          systemctl is-active -q "$u" && timeout 10 systemctl stop "$u" && echo "$u" >> "$STOPPED"
+        done
       fi
       logger -t omamobile-caiman-wifi "WoWLAN on: Wi-Fi stays up through the sleep"
       exit 0
@@ -36,9 +44,10 @@ case "$1" in
     : > "$MARK"
     ;;
   post)
-    if [[ -e $AVAHI_MARK ]]; then
-      rm -f "$AVAHI_MARK"
-      systemctl --no-block start avahi-daemon.socket avahi-daemon.service
+    if [[ -e $STOPPED ]]; then
+      mapfile -t units < "$STOPPED"
+      rm -f "$STOPPED"
+      systemctl --no-block start "${units[@]}"
     fi
     [[ -e $MARK ]] || exit 0
     rm -f "$MARK"
