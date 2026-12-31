@@ -45,3 +45,18 @@ unless the caiman DTB confirms it (WAKEUP_INT_EN 0x1f0bf/0x1f0 and CPU_INFORM 4/
 5. Only if still dead: CMU save/restore, power domains, MIF.
 
 Each risky try: the owner next to the phone, slot B only, logs read after the reboot.
+
+## Results (linux `omamobile-caiman-deepsleep` c4338be27, slot B)
+
+| try | result |
+|---|---|
+| debugfs dump, s2idle 30 s, CPU_INFORM on hotplug | as expected (runtime offline needs `trusty_core.allow_cpu_offline=1`) |
+| `pm_test=core`, deep_sleep=1 | passes; EINT masks written (0xfffbffff 0x02dfffdf) |
+| deep, mode 8, WAKEUP_INT_EN 0x1f0bf | last kernel line "Suspending console(s)", cold boot ~12 s later |
+| deep, mode 13 (`deep_sleep_pcie=1`) | same |
+| deep, mode 8, WAKEUP_INT_EN 0x1 (RTC 60 s) | cold boot ~39 s after entry |
+
+The bootloader's pre-log in console-ramoops names every reset: `[PRE] Reboot reason: 0xcbcd - APM
+Watchdog`, `RST_STAT: 0x4 - APM_CPU_WDTRESET`. The APM hangs in its sleep sequence; Linux RST_STAT
+read later shows 0x00180000 (cleared by the bootloader), so read the ramoops pre-log instead
+(systemd-pstore moves it to /var/lib/systemd/pstore/).
