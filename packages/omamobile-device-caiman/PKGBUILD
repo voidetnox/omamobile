@@ -6,7 +6,7 @@ pkgdesc="Omamobile support for the Google Pixel 9 Pro (caiman): storage guard, U
 arch=(aarch64)
 url="https://github.com/derekross/omamobile"
 license=(MIT Apache-2.0)
-depends=(bash systemd kmod omamobile-keyring)
+depends=(bash systemd kmod omamobile-keyring 'omamobile-sensors>=0.2.5')
 provides=(omamobile-device omamobile-modem-policy omamobile-sitd-policy)
 conflicts=(omamobile-device)
 backup=(etc/pacman.d/omamobile-mirrorlist etc/omamobile/sleep-quiet.conf etc/omamobile/sleep-cycle.conf)
