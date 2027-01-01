@@ -69,3 +69,17 @@ Google's files are not in the image; after the first boot:
 - the modem's vendor tree (`tools/extract-vendor-chroot -d caiman -p modem`),
   this phone's NV checksums and `props.conf` (`tools/nv-backup -d caiman`
   first: after any stock Android boot the NV differs from an older backup).
+
+## The daily build, 2027-01-01
+
+Branch `caiman-daily` here, `omamobile-caiman-daily` (d43b92452) in
+linux-omamobile: the stable kernel plus the Type-C port controller and the
+WoWLAN unicast wake filter, release `7.3.0-rc6-omamobile-push1-gd43b92452d33`,
+the stable overlays (no `pmu-sleep`). Packages: device-caiman 0.0.18, sensors
+0.2.5, modem-sit 0.3.60, shell 0.2.189.
+
+Verified on 2027-01-01 after a push to slot B: slot marked successful; gs-decon
+session confirmed, panthor; Wi-Fi; USB gadget configured; Bluetooth powered
+(`omamobile-bt-addr@hci0` still fails, "hci0 never finished its setup"); the
+sensor proxy (accel, light, proximity, compass, gyro) and auto-brightness.
+Not working: audio (no ALSA card), camera, vibration, the modem.
