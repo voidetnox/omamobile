@@ -9,10 +9,10 @@
 # so this script is the only thing that loads it, after a marker has been
 # written and synced. A load or bind that returns but fails is logged and
 # skipped; only a step that never comes back keeps the marker: the next boot
-# leaves the display alone and says so, and after reading the previous boot's
-# log, "omamobile-caiman-graphics-start --retry" starts again. At stage 2 the
-# marker stays, in phase "session", until omamobile-caiman-graphics-confirm has
-# seen the session use the display; the next boot then stays on simpledrm.
+# leaves the display alone, says so and marks the marker "skipped", and the
+# boot after it starts again ("omamobile-caiman-graphics-start --retry" starts
+# now). At stage 2 the marker stays, in phase "session", until
+# omamobile-caiman-graphics-confirm has seen the session use the display.
 #   omamobile-caiman-graphics-start [--retry]
 # OMAMOBILE_CAIMAN_ROOT: a scratch root for the package tests (fake /sys).
 set -uo pipefail
@@ -55,16 +55,22 @@ if [[ $stage != [012] ]]; then
   log "$flag says '$stage', not 0, 1 or 2; nothing to do"
   exit 0
 fi
-if [[ -e $marker ]]; then
-  if [[ $(awk '{print $NF}' "$marker" 2>/dev/null) == session ]]; then
+# A failed boot costs one simpledrm boot, then the next one tries again: a reset
+# unrelated to gs_decon (APM watchdog) heals itself, and a hang never bootloops.
+last=$(awk '{print $NF}' "$marker" 2>/dev/null)
+if [[ -e $marker && $last != skipped ]]; then
+  if [[ $last == session ]]; then
     log "stage 2 session was not confirmed last boot ($(cat "$marker" 2>/dev/null)); the display stays on simpledrm this boot."
-    log "after checking the previous boot's log, retry with: omamobile-caiman-graphics-start --retry"
-    exit 0
+  else
+    log "the last start ($(cat "$marker" 2>/dev/null)) never finished; the display stays on simpledrm this boot."
   fi
-  log "the last start ($(cat "$marker" 2>/dev/null)) never finished; the display stays on simpledrm this boot."
-  log "after checking the previous boot's log, retry with: omamobile-caiman-graphics-start --retry"
+  log "the next boot tries gs_decon again; to try now: omamobile-caiman-graphics-start --retry"
+  mkdir -p "$state"
+  printf '%s %s skipped\n' "$(date -Is)" "${last:-unknown}" > "$marker"
+  sync -f "$marker" 2>/dev/null || sync
   exit 0
 fi
+[[ $last == skipped ]] && log "the last boot stayed on simpledrm after a failed start; trying gs_decon again"
 if [[ ! -e $decon ]]; then
   log "no display controller in this DTB; nothing to do"
   exit 0

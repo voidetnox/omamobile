@@ -213,7 +213,10 @@ Stage 2 recovers by itself. A start sets `panic_on_oops=1`, `panic=10` and
 clearing it. `omamobile-caiman-graphics-confirm` (timer, 90 s after the display
 manager) clears it only if dmesg has no oops, Hyprland holds the display's card
 and `stats` `frame_done` advances, and resets the sysctls. Otherwise the marker
-stays and the next boot stays on simpledrm (`--retry` after reading the log).
+stays and the next boot stays on simpledrm, marking it `skipped`; the boot
+after that tries gs_decon again, with no limit (`--retry` tries it now). A
+reset unrelated to gs_decon (the APM watchdog of a deep-sleep test) thus costs
+one simpledrm boot, and a gs_decon hang alternates instead of bootlooping.
 The recovery has to live in the system: caiman's ABL ignores the boot.img
 cmdline on `fastboot boot`, so a one-shot kernel argument cannot do it.
 

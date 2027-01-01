@@ -3,7 +3,8 @@
 # omamobile-caiman-graphics-start in a scratch root: off without the opt-in
 # file, the stage comes from it, the marker is down and synced before gs_decon
 # loads, a failed load is skipped and clears the marker, a leftover marker
-# keeps the display off until --retry. modprobe, sync and sleep are fakes.
+# keeps the display off for one boot (or until --retry). modprobe, sync and
+# sleep are fakes.
 set -euo pipefail
 cd -- "$(dirname -- "${BASH_SOURCE[0]}")/.."
 script=$PWD/bin/omamobile-caiman-graphics-start
@@ -95,13 +96,18 @@ reset; "$script" >/dev/null
 reset; : > "$r/etc/omamobile/caiman-gs-decon"
 printf '%s session\n' "$(date -Is)" > "$marker"
 out=$("$script")
-[[ -z $(loads) && $out == *"stage 2 session was not confirmed last boot"* && -s $marker ]] || fail "session marker: $out"
+[[ -z $(loads) && $out == *"stage 2 session was not confirmed last boot"* ]] || fail "session marker: $out"
+[[ $(awk '{print $NF}' "$marker") == skipped ]] || fail "the simpledrm boot did not mark the marker skipped"
+# ... and the boot after it tries again
+out=$("$script")
+[[ $(awk '{print $NF}' "$marker") == session && $(loads) == *"gs_decon stage=2"* && $out == *"trying gs_decon again"* ]] \
+  || fail "the boot after a skipped one did not retry: $out"
 
-# A leftover marker keeps it off until --retry
+# A leftover marker keeps it off for one boot, --retry starts now
 reset; : > "$r/etc/omamobile/caiman-gs-decon"
 printf '%s display\n' "$(date -Is)" > "$marker"
 out=$("$script")
-[[ -s $marker && -z $(loads) && $out == *"--retry"* ]] || fail "a leftover marker did not hold"
+[[ -s $marker && -z $(loads) && $out == *"--retry"* && $out == *"never finished"* ]] || fail "a leftover marker did not hold"
 "$script" --retry >/dev/null
 [[ $(awk '{print $NF}' "$marker") == session && $(loads) == *"gs_decon stage=2"* ]] || fail "--retry did not start again"
 
@@ -142,4 +148,4 @@ reset; : > "$r/etc/omamobile/caiman-gs-decon"; printf '%s display\n' "$(date -Is
 rm -f "$marker"; "$confirm" >/dev/null || fail "confirm without marker fails"
 
 "$script" --bogus >/dev/null 2>&1 && fail "a bad argument is accepted"
-echo 'ok - graphics-start: opt-in file and stage, marker first, failures skipped, --retry works'
+echo 'ok - graphics-start: opt-in file and stage, marker first, failures skipped, --retry works, a skipped boot retries'
