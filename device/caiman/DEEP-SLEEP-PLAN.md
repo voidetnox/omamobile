@@ -60,3 +60,14 @@ The bootloader's pre-log in console-ramoops names every reset: `[PRE] Reboot rea
 Watchdog`, `RST_STAT: 0x4 - APM_CPU_WDTRESET`. The APM hangs in its sleep sequence; Linux RST_STAT
 read later shows 0x00180000 (cleared by the bootloader), so read the ramoops pre-log instead
 (systemd-pstore moves it to /var/lib/systemd/pstore/).
+
+Later tries (c4338be27..7e5445e7d):
+
+- TCXO_DURATION (PMU 0x3cc8) is 0 after the bootloader, the other lpm_init durations match stock.
+  Writing Google's 0x66c before sleep (`lpm_init=1`, write confirmed) changes nothing: APM watchdog at ~39 s.
+- `caiman-flexpmu-dbg` after the APM-watchdog reboot: FLEXPMU_DBG (SRAM+0x29b28) holds boot values
+  (counters 0, cur_pmd "RUN!"). ACPM is reloaded by the bootloader, so the APM state at the hang is lost.
+- Never memcpy the whole APM SRAM window (0x15700000, 0x58000) from Linux: it hangs the boot.
+
+Left: the ACPM "AP sleeps" messages stock drivers send (devfreq MIF/INT DATA_INIT/RELEASE,
+TMU AP_SUSPEND), which mainline has no protocol for.
